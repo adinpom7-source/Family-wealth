@@ -180,7 +180,7 @@ const go = t => { S.tab = t; S.sel = S.add = S.ed = null; S.gf = 0; S.insf = 0; 
 const fmt0 = n => new Intl.NumberFormat("he-IL", { style: "currency", currency: "ILS", maximumFractionDigits: 0 }).format(n || 0);
 try { S.hide = localStorage.getItem("hide") === "1"; } catch (e) {}
 const fmt = n => S.hide ? "₪ ••••" : fmt0(n);
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 10);
 const V = h => ($("#view").innerHTML = h);
 const opt = (a, k, l) => (a || []).map(x => `<option value="${esc(x[k])}">${esc(x[l])}</option>`).join("");
 
@@ -243,9 +243,9 @@ const views = {
       const g = {}; L.forEach(x => { const k = (x.asset_types && x.asset_types.name) || "ללא סוג"; g[k] = (g[k] || 0) + x.val; });
       const items = Object.entries(g).map(([n, v]) => ({ n, v })).filter(x => x.v > 0).sort((a, b) => b.v - a.v);
       const seg = [["all", "משפחה"], ...mem.map(m => [m.user_id, m.display_name]), ["joint", "משותף"]];
-      const sv = LS.reduce((a, x) => a + x.val, 0), sp = LS.filter(x => x.dep > 0).reduce((a, x) => a + x.val - x.dep, 0), pv = LP.reduce((a, x) => a + x.val, 0), prem = LP.reduce((a, x) => a + (x.rem || 0), 0), eqP = LP.reduce((a, x) => a + (x.hasVal ? x.val - (x.rem || 0) : x.val), 0);
-      const savingsCard = LS.length ? `<div class="card" style="cursor:pointer" onclick="S.tab='inv';S.ig='bucket';render()"><div class="muted">פנסיה והשתלמות · לא נזיל</div><div class="n">${fmt(sv)}</div><div class="muted">${LS.length} מוצרים${LS.some(x => x.dep > 0) ? " · רווח " + (sp >= 0 ? "+" : "−") + fmt(Math.abs(sp)) : ""}</div></div>` : "";
-      const homeProp = LP.length ? `<div class="card" style="cursor:pointer" onclick="S.tab='inv';S.ig='bucket';render()"><div class="muted">נדל״ן</div><div class="n">${fmt(pv)}</div><div class="muted">${prem > 0 ? "יתרה לתשלום " + fmt(prem) + " · הון עצמי " + fmt(eqP) : LP.length + " נכסים"}</div></div>` : "";
+      const sv = LS.reduce((a, x) => a + x.val, 0), sp = LS.filter(x => x.dep > 0).reduce((a, x) => a + x.val - x.dep, 0), pv = LP.reduce((a, x) => a + x.val, 0), prem = LP.reduce((a, x) => a + (x.rem || 0), 0), eqP = LP.reduce((a, x) => a + (x.hasVal ? x.val - (x.rem || 0) : x.val), 0), gv = LP.reduce((a, x) => a + (x.hasVal ? x.val : x.purchase_price != null ? Number(x.purchase_price) * (x.fxk || 1) : x.val), 0);
+      const savingsCard = LS.length ? `<div class="card" style="cursor:pointer" onclick="S.tab='inv';S.ig='bucket';render()"><div class="muted">פנסיה והשתלמות · לא נזיל</div><div class="n">${fmt(sv)}</div><div class="muted">${LS.length} מוצרים${LS.every(x => x.dep > 0) ? " · רווח " + (sp >= 0 ? "+" : "−") + fmt(Math.abs(sp)) : " · חסר סכום הפקדות ב-" + LS.filter(x => x.dep <= 0).length + " (הרווח לא מחושב)"}</div></div>` : "";
+      const homeProp = LP.length ? `<div class="card" style="cursor:pointer" onclick="S.tab='inv';S.ig='bucket';render()"><div class="muted">נדל״ן · הון עצמי</div><div class="n">${fmt(eqP)}</div><div class="muted">${prem > 0 ? "שווי הנכס " + fmt(gv) + " · יתרה לתשלום " + fmt(prem) : LP.length + " נכסים"}</div></div>` : "";
       V(`<div class="seg">${seg.map(([k, l]) => `<button class="${f === k ? "on" : ""}" onclick="S.f='${k}';render()">${esc(l)}</button>`).join("")}</div>
         <div class="hero"><div class="lbl">סך ההון הנזיל</div><div class="hbig">${fmt(v)}</div>
           <div class="chip">${p >= 0 ? "▲" : "▼"} ${fmt(Math.abs(p))}${d > 0 ? ` · ${Math.abs(pct).toFixed(1)}%` : ""}</div>
@@ -255,7 +255,7 @@ const views = {
         ${savingsCard}${homeProp}
         ${items.length ? `<div class="card"><h2>חלוקה לפי סוג</h2>${donut(items)}</div>` : `<div class="card muted">עדיין אין השקעות. הוסיפו את הראשונה בלשונית "השקעות".</div>`}`);
       if (miss.length) $(".hero").insertAdjacentHTML("afterend", `<div class="card"><div class="muted">${miss.length} השקעות ללא סכום הפקדות, ולכן הרווח שלהן לא נכלל בחישוב. הקישו כדי להשלים:</div>${miss.slice(0, 6).map(x => `<div style="padding:10px 0;border-top:1px solid var(--line);cursor:pointer" onclick="S.tab='inv';S.sel='${x.id}';render()"><b>${esc(x.name)}</b></div>`).join("")}</div>`);
-      if (L.length) { $("#view").insertAdjacentHTML("beforeend", '<div class="card" id="hist"><div class="muted">טוען גרף…</div></div>'); S.L2 = L; S.R = await rawData(); drawHist(); homeAlerts(L, f);
+      if (L.length) { $("#view").insertAdjacentHTML("beforeend", '<div class="card" id="hist"><div class="muted">טוען גרף…</div></div>'); S.L2 = L.filter(x => x.dep > 0); S.R = await rawData(); drawHist(); homeAlerts(L, f);
         const DY = { monthly: 35, quarterly: 100, yearly: 380 }, st = L.filter(x => { const c = x.report_cadence || "monthly"; return c !== "none" && (!x.hasVal || Date.now() - new Date(x.asOf) > DY[c] * 864e5); });
         if (st.length) $("#view").insertAdjacentHTML("beforeend", `<div class="card"><h2>דוחות לעדכון</h2>${st.slice(0, 6).map(x => `<div style="padding:10px 0;border-top:1px solid var(--line);cursor:pointer" onclick="S.tab='inv';S.sel='${x.id}';render()"><b>${esc(x.name)}</b> <span class="muted">· ${x.hasVal ? "עודכן " + esc(x.asOf) : "ללא עדכון"}</span></div>`).join("")}</div>`);
         const fee = L.reduce((a, x) => a + annFee(x), 0);
@@ -496,7 +496,7 @@ function series(L, R, g) {
   const iso = d => d.toISOString().slice(0, 10), st = new Date(ds[0]), now = new Date(), step = g === "y" ? 12 : g === "q" ? 3 : 1, ends = [];
   for (let d = new Date(Date.UTC(st.getUTCFullYear(), st.getUTCMonth() + 1, 0)); d <= now; d = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 2, 0)))
     if ((d.getUTCMonth() + 1) % step === 0) ends.push(iso(d));
-  if (ends[ends.length - 1] !== iso(now)) ends.push(iso(now));
+  if (ends[ends.length - 1] !== today()) ends.push(today());
   if (ends[0] !== ds[0]) ends.unshift(ds[0]);
   return ends.map(e => {
     let tv = 0, td = 0;
@@ -514,14 +514,14 @@ function drawHist0() {
   const g = S.hg || "m", ser = S.ser = series(S.L2, S.R, g), m = series(S.L2, S.R, "m"), n = m.length;
   const prof = p => p.v - p.dep, last = m[n - 1], yd = new Date(); yd.setUTCFullYear(yd.getUTCFullYear() - 1);
   const yp = [...m].reverse().find(p => p.d <= yd.toISOString().slice(0, 10));
-  const stat = (l, p) => { const x = p ? prof(last) - prof(p) : null; return `<div style="flex:1"><div class="muted">${l}</div><div class="n" style="color:var(${x != null && x < 0 ? "--bad" : "--accent"})">${x == null ? "—" : fmt(x)}</div></div>`; };
+  const stat = (l, p) => { const x = p ? prof(last) - prof(p) : null; return `<div style="flex:1"><div class="muted">${l}</div><div class="n" style="color:var(${x != null && x < 0 ? "--bad" : "--accent"})">${x == null ? "—" : Math.abs(x) < 0.5 ? "אין שינוי" : fmt(x)}</div></div>`; };
   const seg = `<div class="seg">${[["m", "חודשי"], ["q", "רבעוני"], ["y", "שנתי"]].map(([k, l]) => `<button class="${g === k ? "on" : ""}" onclick="S.hg='${k}';drawHist()">${l}</button>`).join("")}</div>`;
   if (ser.length < 2) { const p = ser[0] || { v: 0, dep: 0 }, hi = Math.max(p.v, p.dep, 1), bar = (l, v, c) => `<div style="margin:10px 0"><div class="muted">${l}: ${fmt(v)}</div><div style="height:12px;border-radius:6px;background:${c};width:${Math.max(2, v / hi * 100)}%"></div></div>`;
     el.innerHTML = `<h2>התפתחות ההון</h2>${bar("הפקדות נטו", p.dep, "var(--muted)")}${bar("שווי", p.v, "var(--accent)")}<div class="muted">גרף ההתפתחות יופיע כשיהיו נתונים מתאריכים שונים.</div>`; return; }
   const W = 320, H = 150, P = 8, all = ser.flatMap(p => [p.v, p.dep]), hi = Math.max(...all, 1), lo = Math.max(0, Math.min(...all) * .85);
   S.X = i => P + i * (W - 2 * P) / (ser.length - 1); S.Y = v => H - P - (v - lo) / (hi - lo || 1) * (H - 2 * P);
   const path = k => ser.map((p, i) => (i ? "L" : "M") + S.X(i).toFixed(1) + " " + S.Y(p[k]).toFixed(1)).join("");
-  el.innerHTML = `<h2>התפתחות ההון</h2><div style="display:flex;gap:12px;margin-bottom:6px">${stat("רווח בחודש האחרון", m[n - 2])}${stat("רווח ב־12 חודשים", yp)}</div>${seg}
+  el.innerHTML = `<h2>התפתחות ההון</h2><div style="display:flex;gap:12px;margin-bottom:6px">${stat("רווח מתחילת החודש", m[n - 2])}${stat("רווח ב־12 חודשים", yp)}</div>${seg}
     <svg viewBox="0 0 ${W} ${H}" dir="ltr" style="width:100%;display:block" onclick="pickPt(event)"><path d="${path("dep")}" fill="none" stroke="var(--muted)" stroke-width="2" stroke-dasharray="4 4"/>
     <path d="${path("v")}" fill="none" stroke="var(--accent)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/><circle id="dot" r="5" fill="var(--accent)"/></svg>
     <div class="muted" style="margin:6px 0">קו מלא: שווי · מקווקו: הפקדות נטו. בין עדכוני שווי זו הערכה${S.L2.some(x => x.valuation_mode === "index") ? " לפי מדד ה-S&P" : ""}${S.L2.some(x => x.fee_pct) ? ", כולל דמי ניהול" : ""}. הקישו על הגרף לפרטים.</div><div id="tip"></div>`;
@@ -775,7 +775,7 @@ async function homeAlerts(L, f) {
     if (!at.error && tv > 0) { const nm = Object.fromEntries((ty.data || []).map(t => [t.id, t.name]));
       (at.data || []).forEach(t => { const act = L.filter(x => x.type_id === t.type_id).reduce((a, x) => a + x.val, 0) / tv * 100; if (Math.abs(act - t.pct) > 5) push("#D97706", `${nm[t.type_id] || "סוג"}: בפועל ${act.toFixed(0)}% לעומת יעד ${Number(t.pct).toFixed(0)}%`); }); }
   } catch (e) {}
-  const m = S.R ? series(L, S.R, "m") : [], n = m.length;
+  const m = S.R ? series(L.filter(x => x.dep > 0), S.R, "m") : [], n = m.length;
   if (n >= 2) { const a = m[n - 1], b = m[n - 2];
     if (b.v > 0) { const ch = ((a.v - a.dep) - (b.v - b.dep)) / b.v * 100;
       if (ch <= -5) push("var(--bad)", `ירידה של ${Math.abs(ch).toFixed(1)}% בשווי מאז סוף החודש הקודם, לא כולל הפקדות`);
