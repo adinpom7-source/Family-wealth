@@ -188,7 +188,7 @@ async function loadAll() {
   if (S.mk === undefined) await loadMk();
   if (S.fx === undefined) await loadFx();
   const [i, t, v] = await Promise.all([
-    SB.from("investments").select("*,institutions(name),asset_types(name)").eq("archived", false).order("created_at"),
+    SB.from("investments").select("*,institutions(name),asset_types(name,bucket)").eq("archived", false).order("created_at"),
     SB.from("transactions").select("investment_id,kind,amount,occurred_on"),
     SB.from("valuations").select("investment_id,value,as_of,created_at,source_label").order("as_of", { ascending: false }).order("created_at", { ascending: false })]);
   const err = i.error || t.error || v.error; if (err) throw err;
@@ -204,7 +204,8 @@ async function loadAll() {
       const fr = (r.fee_pct || 0) / 100; if (r.fee_basis === "profit") { const gn = v - (Number(l.value) + aft); if (gn > 0) v -= gn * fr; } else v *= 1 - fr * (Date.now() - new Date(l.as_of)) / 31557600000; } }
     if (l && r.valuation_mode === "public_fund" && S.pf && S.pf.byId[r.public_fund_id]) { const g = pfGrowth(r, l.as_of, null); if (g) { v = Number(l.value) * g.f + aft; est = true; estSrc = "תשואות ציבוריות של הקרן עד " + g.last; } }
     const cur = r.currency || "ILS", k = cur === "ILS" ? 1 : (S.fx && S.fx[cur]) || null;
-    return { ...r, cur, fxk: k || 1, noFx: cur !== "ILS" && !k, dep: d * (k || 1), val: v * (k || 1), valC: v, depC: d, est, estSrc, fxMiss, asOf: l && l.as_of, srcLabel: l && l.source_label, hasVal: !!l };
+    const kk = k || 1, isP = r.asset_types && r.asset_types.bucket === "property" && r.purchase_price != null, plBase = (isP ? Number(r.purchase_price) : d) * kk;
+    return { ...r, bucket: (r.asset_types && r.asset_types.bucket) || "investments", rem: r.purchase_price != null ? Math.max(0, Number(r.purchase_price) - d) * kk : null, plBase, pl: isP && !l ? 0 : v * kk - plBase, cur, fxk: k || 1, noFx: cur !== "ILS" && !k, dep: d * (k || 1), val: v * (k || 1), valC: v, depC: d, est, estSrc, fxMiss, asOf: l && l.as_of, srcLabel: l && l.source_label, hasVal: !!l };
   });
 }
 
@@ -236,17 +237,22 @@ const views = {
       const [L0, mem] = await Promise.all([loadAll(), members()]);
       if (!$("#view")) return;
       const f = S.f || "all";
-      const L = L0.filter(x => f === "all" || (f === "joint" ? !x.owner_user_id : x.owner_user_id === f));
+      const LA = L0.filter(x => f === "all" || (f === "joint" ? !x.owner_user_id : x.owner_user_id === f)), L = LA.filter(x => x.bucket === "investments"), LS = LA.filter(x => x.bucket === "savings"), LP = LA.filter(x => x.bucket === "property");
+      S.LA = LA;
       const K = L.filter(x => x.dep > 0), miss = L.filter(x => x.dep <= 0 && x.val > 0), v = L.reduce((a, x) => a + x.val, 0), d = K.reduce((a, x) => a + x.dep, 0), p = K.reduce((a, x) => a + x.val - x.dep, 0), pct = d > 0 ? p / d * 100 : 0;
       const g = {}; L.forEach(x => { const k = (x.asset_types && x.asset_types.name) || "ללא סוג"; g[k] = (g[k] || 0) + x.val; });
       const items = Object.entries(g).map(([n, v]) => ({ n, v })).filter(x => x.v > 0).sort((a, b) => b.v - a.v);
       const seg = [["all", "משפחה"], ...mem.map(m => [m.user_id, m.display_name]), ["joint", "משותף"]];
+      const sv = LS.reduce((a, x) => a + x.val, 0), sp = LS.filter(x => x.dep > 0).reduce((a, x) => a + x.val - x.dep, 0), pv = LP.reduce((a, x) => a + x.val, 0), prem = LP.reduce((a, x) => a + (x.rem || 0), 0), eqP = LP.reduce((a, x) => a + (x.hasVal ? x.val - (x.rem || 0) : x.val), 0);
+      const savingsCard = LS.length ? `<div class="card" style="cursor:pointer" onclick="S.tab='inv';S.ig='bucket';render()"><div class="muted">פנסיה והשתלמות · לא נזיל</div><div class="n">${fmt(sv)}</div><div class="muted">${LS.length} מוצרים${LS.some(x => x.dep > 0) ? " · רווח " + (sp >= 0 ? "+" : "−") + fmt(Math.abs(sp)) : ""}</div></div>` : "";
+      const homeProp = LP.length ? `<div class="card" style="cursor:pointer" onclick="S.tab='inv';S.ig='bucket';render()"><div class="muted">נדל״ן</div><div class="n">${fmt(pv)}</div><div class="muted">${prem > 0 ? "יתרה לתשלום " + fmt(prem) + " · הון עצמי " + fmt(eqP) : LP.length + " נכסים"}</div></div>` : "";
       V(`<div class="seg">${seg.map(([k, l]) => `<button class="${f === k ? "on" : ""}" onclick="S.f='${k}';render()">${esc(l)}</button>`).join("")}</div>
-        <div class="hero"><div class="lbl">סך ההון</div><div class="hbig">${fmt(v)}</div>
+        <div class="hero"><div class="lbl">סך ההון הנזיל</div><div class="hbig">${fmt(v)}</div>
           <div class="chip">${p >= 0 ? "▲" : "▼"} ${fmt(Math.abs(p))}${d > 0 ? ` · ${Math.abs(pct).toFixed(1)}%` : ""}</div>
           <div class="sm">לפי עדכוני שווי שהוזנו, לא שווי רשמי</div></div>
         <div class="row"><div class="card"><div class="muted">הפקדות נטו</div><div class="n">${fmt(d)}</div></div>
           <div class="card"><div class="muted">רווח / הפסד</div><div class="n" style="color:var(${p >= 0 ? "--accent" : "--bad"})">${fmt(p)}</div></div></div>
+        ${savingsCard}${homeProp}
         ${items.length ? `<div class="card"><h2>חלוקה לפי סוג</h2>${donut(items)}</div>` : `<div class="card muted">עדיין אין השקעות. הוסיפו את הראשונה בלשונית "השקעות".</div>`}`);
       if (miss.length) $(".hero").insertAdjacentHTML("afterend", `<div class="card"><div class="muted">${miss.length} השקעות ללא סכום הפקדות, ולכן הרווח שלהן לא נכלל בחישוב. הקישו כדי להשלים:</div>${miss.slice(0, 6).map(x => `<div style="padding:10px 0;border-top:1px solid var(--line);cursor:pointer" onclick="S.tab='inv';S.sel='${x.id}';render()"><b>${esc(x.name)}</b></div>`).join("")}</div>`);
       if (L.length) { $("#view").insertAdjacentHTML("beforeend", '<div class="card" id="hist"><div class="muted">טוען גרף…</div></div>'); S.L2 = L; S.R = await rawData(); drawHist(); homeAlerts(L, f);
@@ -258,7 +264,7 @@ const views = {
         if (tv > 0 && L.length > 1) { const top = [...L].sort((a, b) => b.val - a.val)[0], idx = L.filter(x => x.valuation_mode === "index").reduce((a, x) => a + x.val, 0), ni = new Set(L.map(x => x.institution_id).filter(Boolean)).size, usd = L.filter(x => x.cur === "USD" || (x.valuation_mode === "index" && x.cur === "ILS" && !x.fx_hedged)).reduce((a, x) => a + x.val, 0), hot = top.val / tv > 0.5;
           $("#view").insertAdjacentHTML("beforeend", `<div class="card"><h2>פיזור וסיכון</h2>${[["ההשקעה הגדולה ביותר", esc(top.name) + " · " + (top.val / tv * 100).toFixed(0) + "%", hot], ["צמוד ל-S&amp;P 500", (idx / tv * 100).toFixed(0) + "%", false], ["חשיפה לדולר", (usd / tv * 100).toFixed(0) + "%", false], ["בתי השקעות", ni, false]].map(([l, v, w]) => `<div style="display:flex;justify-content:space-between;padding:8px 0;border-top:1px solid var(--line)"><span class="muted">${l}</span><b${w ? ' style="color:var(--bad)"' : ""}>${v}</b></div>`).join("")}${hot ? '<div class="muted" style="margin-top:6px">יותר ממחצית ההון מרוכזת בהשקעה אחת.</div>' : ""}</div>`); }
         if (f === "all") { const lb = await SB.from("liabilities").select("balance"), ld = (lb.data || []).reduce((a, x) => a + Number(x.balance), 0);
-          if (ld > 0) $("#view").insertAdjacentHTML("beforeend", `<div class="card"><div class="row" style="margin:0"><div style="flex:1"><div class="muted">התחייבויות</div><div class="n">${fmt(ld)}</div></div><div style="flex:1"><div class="muted">הון נקי</div><div class="n">${fmt(tv - ld)}</div></div></div></div>`); } }
+          if (ld > 0 || sv > 0 || eqP > 0) $("#view").insertAdjacentHTML("beforeend", `<div class="card"><div class="row" style="margin:0"><div style="flex:1"><div class="muted">התחייבויות</div><div class="n">${fmt(ld)}</div></div><div style="flex:1"><div class="muted">הון נקי כולל (כל הקטגוריות)</div><div class="n">${fmt(tv + sv + eqP - ld)}</div></div></div></div>`); } }
       homeIns(f);
     } catch (e) { V(`<div class="err">${esc(e.message)}</div>`); }
   },
@@ -311,8 +317,8 @@ const views = {
   more() {
     V(`<div class="card"><h2>שלום ${esc(S.m.display_name)}</h2><div class="muted">קוד להצטרפות בן/בת הזוג:</div>
       <div class="code">${esc(S.m.households.join_code)}</div></div>
-      <div id="alloc"></div><div id="liab"></div><div class="card"><button class="ghost" onclick="exportCsv()">ייצוא נתונים ל-CSV (נפתח ב-Excel)</button><button class="ghost" onclick="signOut()">יציאה</button></div>`);
-    drawLiab(); drawAlloc();
+      <div id="bkt"></div><div id="alloc"></div><div id="liab"></div><div class="card"><button class="ghost" onclick="exportCsv()">ייצוא נתונים ל-CSV (נפתח ב-Excel)</button><button class="ghost" onclick="signOut()">יציאה</button></div>`);
+    drawLiab(); drawAlloc(); drawBuckets();
   }
 };
 
@@ -335,9 +341,9 @@ async function detail(id) {
   const row = e => `<div style="display:flex;align-items:center;gap:8px;padding:12px 0;border-top:1px solid var(--line)">
     <div style="flex:1;cursor:pointer" onclick="editEv('${e.t}','${e.id}',${e.a},'${e.d}')"><b>${e.l}</b><div class="muted">${esc(e.d)}</div></div>
     <b>${fmtC(e.a, x.cur)}</b><button class="ghost" style="width:auto;margin:0;padding:6px 10px" onclick="delEv('${e.t}','${e.id}')" aria-label="מחיקה">✕</button></div>`;
-  const p = x.val - x.dep, ok = x.dep > 0, pc = ok ? p / x.dep * 100 : null, col = p >= 0 ? "--accent" : "--bad", sg = p >= 0 ? "+" : "−";
+  const p = x.pl, ok = x.plBase > 0 && !(x.bucket === "property" && !x.hasVal), pc = ok ? p / x.plBase * 100 : null, col = p >= 0 ? "--accent" : "--bad", sg = p >= 0 ? "+" : "−";
   let xr = null;
-  if (ok) { const cf = (tr.data || []).map(e => ({ d: new Date(e.occurred_on).getTime(), a: (e.kind === "deposit" ? -1 : 1) * Number(e.amount) })).sort((a, b) => a.d - b.d);
+  if (ok && x.bucket !== "property") { const cf = (tr.data || []).map(e => ({ d: new Date(e.occurred_on).getTime(), a: (e.kind === "deposit" ? -1 : 1) * Number(e.amount) })).sort((a, b) => a.d - b.d);
     if (cf.length && Date.now() - cf[0].d > 60 * 864e5) { cf.push({ d: Date.now(), a: x.val }); xr = xirr(cf); } }
   const cf = x.fee_pct ? cumFee(x) : 0, pb = p + cf;
   const m = (l, v, c) => `<div class="card" style="margin:0"><div class="muted">${l}</div><div class="n"${c ? ` style="color:var(${c})"` : ""}>${v}</div></div>`;
@@ -354,6 +360,7 @@ async function detail(id) {
       ${m("תשואה כוללת", ok ? sg + Math.abs(pc).toFixed(1) + "%" : "—", ok ? col : "")}${m("תשואה שנתית משוערת", xr == null ? "—" : (xr * 100).toFixed(1) + "%", xr != null && xr < 0 ? "--bad" : "")}
       ${x.fee_pct ? m("דמי ניהול בשנה", fmt(annFee(x))) : `<div class="card" style="margin:0;cursor:pointer" onclick="S.ed=S.cur;S.sel=null;S.add=1;render()"><div class="muted">דמי ניהול</div><div class="n" style="font-size:16px">לא הוגדרו, הקישו להגדרה</div></div>`}
       ${m("דמי ניהול עד היום (משוער)", x.fee_pct ? fmt(cf) : "—")}${m("רווח לפני דמי ניהול", x.fee_pct && ok ? (pb >= 0 ? "+" : "−") + fmt(Math.abs(pb)) : "—")}${m("תחילת השקעה", x.started_on ? esc(x.started_on) : "—")}</div>
+    ${x.bucket === "property" ? propCard(x) : ""}
     <div class="card" id="hist"></div>
     <button onclick="act('${id}','deposit')">הפקדה</button>
     <button class="ghost" onclick="act('${id}','withdrawal')">משיכה</button>
@@ -409,8 +416,9 @@ function act(id, kind) {
 async function addForm() {
   V("טוען…");
   const [ins, ty, mem] = await Promise.all([
-    SB.from("institutions").select("id,name").order("name"), SB.from("asset_types").select("id,name").order("name"),
+    SB.from("institutions").select("id,name").order("name"), SB.from("asset_types").select("id,name,bucket").order("name"),
     SB.from("household_members").select("user_id,display_name")]);
+  S.tyB = Object.fromEntries((ty.data || []).map(t => [t.id, t.bucket]));
   const empty = !(ins.data || []).length && !(ty.data || []).length;
   V(`<button class="ghost" onclick="cancelForm()">→ ביטול</button>
     <div class="card" style="margin-top:12px"><h2>${S.ed ? "עריכת השקעה" : "השקעה חדשה"}</h2>
@@ -420,6 +428,7 @@ async function addForm() {
     <button class="ghost" onclick="newItem('institutions')">➕ בית השקעות חדש</button><br><br>
     <label>סוג השקעה</label><select id="f_t"><option value="">—</option>${opt(ty.data, "id", "name")}</select>
     <button class="ghost" onclick="newItem('asset_types')">➕ סוג חדש</button><br><br>
+    <div id="re_box" style="display:none"><label>מחיר רכישה מלא של הנכס (במטבע ההשקעה)</label><input id="f_pp" inputmode="decimal" dir="ltr"><label>מועד תשלום היתרה או מסירה</label><input id="f_dd" type="date" dir="ltr"><label>שכירות חודשית צפויה (אופציונלי)</label><input id="f_mr" inputmode="decimal" dir="ltr"></div>
     <label>בעלות</label><select id="f_o"><option value="">משותף</option>${opt(mem.data, "user_id", "display_name")}</select><br><br>
     <label>טווח</label><select id="f_h"><option value="long">ארוך</option><option value="medium">בינוני</option><option value="short">קצר</option></select><br><br>
     <label>מסלול (אופציונלי)</label><input id="f_k">
@@ -434,9 +443,9 @@ async function addForm() {
     <div class="row"><div style="flex:1"><label>תשואה שנתית צפויה (%)</label><input id="f_er" inputmode="decimal" dir="ltr"></div><div style="flex:1"><label>הפקדה חודשית מתוכננת (₪)</label><input id="f_md" inputmode="decimal" dir="ltr"></div></div>
     <label>תדירות דוחות מבית ההשקעות</label><select id="f_rc"><option value="monthly">חודשי</option><option value="quarterly">רבעוני</option><option value="yearly">שנתי</option><option value="none">ללא תזכורת</option></select>
     <button onclick="saveInv()">שמירה</button></div>`);
-  ["f_n", "f_k"].forEach(k => $("#" + k).addEventListener("input", autoMode)); $("#f_m").addEventListener("change", pfToggle);
+  ["f_n", "f_k"].forEach(k => $("#" + k).addEventListener("input", autoMode)); $("#f_m").addEventListener("change", pfToggle); $("#f_t").addEventListener("change", reToggle);
   if (S.ed) { const e = S.ed; $("#f_i").value = e.institution_id || ""; $("#f_t").value = e.type_id || ""; $("#f_o").value = e.owner_user_id || "";
-    $("#f_h").value = e.horizon; $("#f_k").value = e.track || ""; $("#f_s").value = e.started_on || ""; $("#f_m").value = e.valuation_mode === "index" || e.valuation_mode === "public_fund" ? e.valuation_mode : "manual"; $("#f_fb").value = e.fee_basis || "balance"; $("#f_rc").value = e.report_cadence || "monthly"; $("#f_pid").value = e.public_fund_id || ""; pfToggle(); $("#f_cu").value = e.currency || "ILS"; $("#f_hg").value = e.fx_hedged ? "1" : "0"; $("#f_er").value = e.expected_return == null ? "" : e.expected_return; $("#f_md").value = e.monthly_deposit == null ? "" : e.monthly_deposit; $("#f_f").value = e.fee_pct == null ? "" : e.fee_pct; }
+    $("#f_h").value = e.horizon; $("#f_k").value = e.track || ""; $("#f_s").value = e.started_on || ""; $("#f_m").value = e.valuation_mode === "index" || e.valuation_mode === "public_fund" ? e.valuation_mode : "manual"; $("#f_fb").value = e.fee_basis || "balance"; $("#f_rc").value = e.report_cadence || "monthly"; $("#f_pid").value = e.public_fund_id || ""; pfToggle(); $("#f_pp").value = e.purchase_price == null ? "" : e.purchase_price; $("#f_dd").value = e.due_date || ""; $("#f_mr").value = e.monthly_rent == null ? "" : e.monthly_rent; reToggle(); $("#f_cu").value = e.currency || "ILS"; $("#f_hg").value = e.fx_hedged ? "1" : "0"; $("#f_er").value = e.expected_return == null ? "" : e.expected_return; $("#f_md").value = e.monthly_deposit == null ? "" : e.monthly_deposit; $("#f_f").value = e.fee_pct == null ? "" : e.fee_pct; }
 }
 async function newItem(tbl) {
   S.dn = $("#f_n").value;
@@ -461,6 +470,9 @@ async function saveInv() {
   if ($("#f_er").value !== "" || (S.ed && S.ed.expected_return !== undefined)) row.expected_return = parseFloat($("#f_er").value) || null;
   if ($("#f_md").value !== "" || (S.ed && S.ed.monthly_deposit !== undefined)) row.monthly_deposit = parseFloat($("#f_md").value) || null;
   if (row.valuation_mode === "public_fund" && !row.public_fund_id) return alert("יש לבחור קרן מהרשימה");
+  if ($("#f_pp").value !== "" || (S.ed && S.ed.purchase_price !== undefined)) row.purchase_price = parseFloat($("#f_pp").value.replace(/,/g, "")) || null;
+  if ($("#f_dd").value || (S.ed && S.ed.due_date !== undefined)) row.due_date = $("#f_dd").value || null;
+  if ($("#f_mr").value !== "" || (S.ed && S.ed.monthly_rent !== undefined)) row.monthly_rent = parseFloat($("#f_mr").value.replace(/,/g, "")) || null;
   if ($("#f_hg").value === "1" || (S.ed && S.ed.fx_hedged !== undefined)) row.fx_hedged = $("#f_hg").value === "1";
   const r = S.ed ? await SB.from("investments").update(row).eq("id", S.ed.id)
                  : await SB.from("investments").insert({ household_id: S.m.household_id, ...row }).select("id").single();
@@ -611,15 +623,15 @@ const HZ = { short: "טווח קצר", medium: "טווח בינוני", long: "�
 const annFee = x => { const f = (x.fee_pct || 0) / 100; return x.fee_basis === "profit" ? Math.max(0, x.val - x.dep) * f : x.val * f; };
 const setIg = k => { S.ig = k; drawInv(); };
 function drawInv() {
-  const g = S.ig || "type", L = S.IL, nm = Object.fromEntries(S.mem.map(m => [m.user_id, m.display_name]));
-  const key = x => g === "type" ? (x.asset_types && x.asset_types.name) || "ללא סוג" : g === "horizon" ? HZ[x.horizon] || "—" : (x.institutions && x.institutions.name) || "ללא בית השקעות";
+  const g = S.ig || "bucket", L = S.IL, nm = Object.fromEntries(S.mem.map(m => [m.user_id, m.display_name]));
+  const key = x => g === "bucket" ? BK[x.bucket] || BK.investments : g === "type" ? (x.asset_types && x.asset_types.name) || "ללא סוג" : g === "horizon" ? HZ[x.horizon] || "—" : (x.institutions && x.institutions.name) || "ללא בית השקעות";
   const G = {}; L.forEach(x => (G[key(x)] = G[key(x)] || []).push(x));
-  const gr = Object.entries(G).map(([k, a]) => ({ k, a, v: a.reduce((s, x) => s + x.val, 0) })).sort((a, b) => b.v - a.v), tot = gr.reduce((s, x) => s + x.v, 0);
-  const seg = `<div class="seg">${[["type", "לפי סוג"], ["horizon", "לפי ייעוד וטווח"], ["inst", "לפי בית השקעות"]].map(([k, l]) => `<button class="${g === k ? "on" : ""}" onclick="setIg('${k}')">${l}</button>`).join("")}</div>`;
+  const gr = Object.entries(G).map(([k, a]) => ({ k, a, v: a.reduce((s, x) => s + x.val, 0) })).sort((a, b) => g === "bucket" ? ORD.indexOf(a.k) - ORD.indexOf(b.k) : b.v - a.v), tot = gr.reduce((s, x) => s + x.v, 0);
+  const seg = `<div class="seg">${[["bucket", "קטגוריה"], ["type", "סוג"], ["horizon", "ייעוד"], ["inst", "בית השקעות"]].map(([k, l]) => `<button class="${g === k ? "on" : ""}" onclick="setIg('${k}')">${l}</button>`).join("")}</div>`;
   $("#ih").innerHTML = `<button style="margin-bottom:12px" onclick="S.add=1;render()">הוספת השקעה</button>${seg}` + (L.length ? `
     <div style="display:flex;height:14px;border-radius:7px;overflow:hidden;gap:2px;margin:6px 0 4px">${gr.map((x, i) => `<i style="flex:${Math.max(x.v, 0.01)};background:${PAL[i % 8]}"></i>`).join("")}</div>` +
     gr.map((x, i) => `<div style="margin:20px 0 8px;display:flex;align-items:center;gap:8px"><span style="width:10px;height:10px;border-radius:3px;background:${PAL[i % 8]}"></span><b style="flex:1">${esc(x.k)}</b><b>${fmt(x.v)}</b><span class="muted" style="min-width:38px;text-align:end">${tot ? (x.v / tot * 100).toFixed(0) : 0}%</span></div>` +
-      x.a.map(y => { const p = y.val - y.dep; return `<div class="card" style="border-inline-start:4px solid ${PAL[i % 8]};cursor:pointer;padding:14px 16px;margin-bottom:8px" onclick="S.sel='${y.id}';render()"><div style="display:flex;justify-content:space-between;gap:10px"><div><b>${esc(y.name)}</b><div class="muted">${esc(g === "inst" ? (y.asset_types && y.asset_types.name) || "" : (y.institutions && y.institutions.name) || "")} · ${y.owner_user_id ? esc(nm[y.owner_user_id] || "") : "משותף"}${g === "horizon" ? "" : " · " + (HZ[y.horizon] || "")}${y.est ? " · הערכה" : ""}${y.cur && y.cur !== "ILS" ? " · " + fmtC(y.valC, y.cur) : ""}</div></div><div style="text-align:end"><b>${fmt(y.val)}</b>${y.dep > 0 ? `<div class="muted" style="color:var(${p >= 0 ? "--accent" : "--bad"})">${p >= 0 ? "+" : "−"}${fmt(Math.abs(p))} · ${(Math.abs(p) / y.dep * 100).toFixed(1)}%</div>` : '<div class="muted">אין נתוני הפקדות</div>'}</div></div></div>`; }).join("")).join("")
+      x.a.map(y => { const p = y.pl; return `<div class="card" style="border-inline-start:4px solid ${PAL[i % 8]};cursor:pointer;padding:14px 16px;margin-bottom:8px" onclick="S.sel='${y.id}';render()"><div style="display:flex;justify-content:space-between;gap:10px"><div><b>${esc(y.name)}</b><div class="muted">${esc(g === "inst" ? (y.asset_types && y.asset_types.name) || "" : (y.institutions && y.institutions.name) || "")} · ${y.owner_user_id ? esc(nm[y.owner_user_id] || "") : "משותף"}${g === "horizon" ? "" : " · " + (HZ[y.horizon] || "")}${y.est ? " · הערכה" : ""}${y.bucket === "property" && y.rem ? " · יתרה לתשלום " + fmt(y.rem) : ""}${y.cur && y.cur !== "ILS" ? " · " + fmtC(y.valC, y.cur) : ""}</div></div><div style="text-align:end"><b>${fmt(y.val)}</b>${y.plBase > 0 && !(y.bucket === "property" && !y.hasVal) ? `<div class="muted" style="color:var(${p >= 0 ? "--accent" : "--bad"})">${p >= 0 ? "+" : "−"}${fmt(Math.abs(p))} · ${(Math.abs(p) / y.plBase * 100).toFixed(1)}%</div>` : '<div class="muted">אין נתוני הפקדות</div>'}</div></div></div>`; }).join("")).join("")
     : `<div class="muted" style="margin-top:16px">עדיין אין השקעות. הוסיפו את הראשונה.</div>`);
 }
 
@@ -757,7 +769,7 @@ async function homeAlerts(L, f) {
   const A = [], tv = L.reduce((a, x) => a + x.val, 0), push = (c, t) => A.push({ c, t });
   try {
     const [g, at, ty] = await Promise.all([SB.from("goals").select("name,target_amount,goal_investments(investment_id,share_pct)"), SB.from("allocation_targets").select("type_id,pct"), SB.from("asset_types").select("id,name")]);
-    const by = Object.fromEntries(L.map(x => [x.id, x]));
+    const by = Object.fromEntries((S.LA || L).map(x => [x.id, x]));
     (g.data || []).forEach(o => { const cur = o.goal_investments.reduce((a, l) => a + (by[l.investment_id] ? by[l.investment_id].val * l.share_pct / 100 : 0), 0), pc = cur / o.target_amount * 100;
       if (pc >= 100) push("var(--accent)", `🎉 הגעתם ליעד "${o.name}"`); else if (pc >= 90) push("#D97706", `קרובים ליעד "${o.name}": ${pc.toFixed(0)}%`); });
     if (!at.error && tv > 0) { const nm = Object.fromEntries((ty.data || []).map(t => [t.id, t.name]));
@@ -820,6 +832,29 @@ async function pfToggle() {
   const on = $("#f_m").value === "public_fund"; $("#pf_box").style.display = on ? "block" : "none";
   if (on && $("#f_pid").value) { if (S.pf === undefined) await loadPf(); const f = S.pf && S.pf.byId[$("#f_pid").value]; if (f && $("#f_pq")) $("#f_pq").value = f.n; }
 }
+
+const BK = { investments: "הון נזיל", savings: "פנסיה והשתלמות (לא נזיל)", property: "נדל״ן" }, ORD = [BK.investments, BK.savings, BK.property];
+function propCard(x) {
+  const pp = x.purchase_price != null ? Number(x.purchase_price) : null, paid = x.depC, pct = pp ? Math.min(100, paid / pp * 100) : null, rem = pp ? Math.max(0, pp - paid) : null;
+  const days = x.due_date ? Math.ceil((new Date(x.due_date) - Date.now()) / 864e5) : null, gain = pp ? x.valC - pp : null;
+  const rent = x.monthly_rent ? Number(x.monthly_rent) : null, yld = rent && x.valC ? rent * 12 / x.valC * 100 : null;
+  const row = (l, v) => `<div style="display:flex;justify-content:space-between;padding:8px 0;border-top:1px solid var(--line)"><span class="muted">${l}</span><b>${v}</b></div>`;
+  return `<div class="card"><h2>עסקת נדל״ן</h2>
+    ${pp ? `<div style="height:10px;background:var(--line);border-radius:5px;overflow:hidden;margin:6px 0"><div style="height:100%;width:${pct}%;background:var(--accent)"></div></div><div class="muted">שולם ${pct.toFixed(0)}% ממחיר הרכישה</div>` : '<div class="muted">הוסיפו מחיר רכישה בעריכת ההשקעה כדי לראות כמה שולם וכמה נשאר.</div>'}
+    ${pp ? row("מחיר רכישה", fmtC(pp, x.cur)) + row("שולם עד היום", fmtC(paid, x.cur)) + row("יתרה לתשלום", fmtC(rem, x.cur)) : ""}
+    ${days != null ? row("מועד תשלום היתרה או מסירה", esc(x.due_date) + (days >= 0 ? " (עוד " + days + " ימים)" : " (עבר)")) : ""}
+    ${pp && x.hasVal ? row("שווי שוק מוערך", fmtC(x.valC, x.cur)) + row("עליית ערך משוערת", (gain >= 0 ? "+" : "−") + fmtC(Math.abs(gain), x.cur)) + row("הון עצמי בנכס (שווי פחות יתרה)", fmtC(x.valC - rem, x.cur)) : ""}
+    ${yld != null ? row("שכירות חודשית", fmtC(rent, x.cur)) + row("תשואת שכירות שנתית", yld.toFixed(1) + "%") : ""}
+    <div class="muted" style="margin-top:8px">עדכנו את שווי השוק דרך "עדכון שווי", לפי הערכת שמאי או עסקאות דומות. כשתיקחו משכנתא, הוסיפו אותה בלשונית עוד ← התחייבויות.</div></div>`;
+}
+const reToggle = () => { const b = $("#re_box"); if (b) b.style.display = (S.tyB || {})[$("#f_t").value] === "property" ? "block" : "none"; };
+async function drawBuckets() {
+  const el = $("#bkt"); if (!el) return;
+  const r = await SB.from("asset_types").select("id,name,bucket").order("name"); if (!$("#bkt") || r.error) return;
+  el.innerHTML = `<div class="card"><h2>קטגוריית סוגי ההשקעה</h2><div class="muted">קובעת איפה כל סוג מופיע. רק "הון נזיל" נכלל בסך ההון הראשי, ופנסיה, השתלמות ונדל״ן מוצגים בנפרד.</div>
+    ${r.data.map(t => `<div style="display:flex;align-items:center;gap:10px;padding:6px 0"><span style="flex:1">${esc(t.name)}</span><select onchange="setBucket('${t.id}',this.value)" style="width:150px;margin:0"><option value="investments"${t.bucket === "investments" ? " selected" : ""}>הון נזיל</option><option value="savings"${t.bucket === "savings" ? " selected" : ""}>פנסיה והשתלמות</option><option value="property"${t.bucket === "property" ? " selected" : ""}>נדל״ן</option></select></div>`).join("") || '<div class="muted">אין עדיין סוגים.</div>'}</div>`;
+}
+async function setBucket(id, b) { const r = await SB.from("asset_types").update({ bucket: b }).eq("id", id); toast(r.error ? r.error.message : "נשמר ✓"); }
 
 boot();
 </script>
