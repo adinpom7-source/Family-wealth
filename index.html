@@ -238,7 +238,7 @@ const views = {
       if (!$("#view")) return;
       const f = S.f || "all";
       const LA = L0.filter(x => f === "all" || (f === "joint" ? !x.owner_user_id : x.owner_user_id === f)), L = LA.filter(x => x.bucket === "investments"), LS = LA.filter(x => x.bucket === "savings"), LP = LA.filter(x => x.bucket === "property");
-      S.LA = LA;
+      S.LA = LA; S.mem = mem;
       const K = L.filter(x => x.dep > 0), miss = L.filter(x => x.dep <= 0 && x.val > 0), v = L.reduce((a, x) => a + x.val, 0), d = K.reduce((a, x) => a + x.dep, 0), p = K.reduce((a, x) => a + x.val - x.dep, 0), pct = d > 0 ? p / d * 100 : 0;
       const g = {}; L.forEach(x => { const k = (x.asset_types && x.asset_types.name) || "ללא סוג"; g[k] = (g[k] || 0) + x.val; });
       const items = Object.entries(g).map(([n, v]) => ({ n, v })).filter(x => x.v > 0).sort((a, b) => b.v - a.v);
@@ -253,9 +253,9 @@ const views = {
         <div class="row"><div class="card"><div class="muted">הפקדות נטו</div><div class="n">${fmt(d)}</div></div>
           <div class="card"><div class="muted">רווח / הפסד</div><div class="n" style="color:var(${p >= 0 ? "--accent" : "--bad"})">${fmt(p)}</div></div></div>
         ${savingsCard}${homeProp}
-        ${items.length ? `<div class="card"><h2>חלוקה לפי סוג</h2>${donut(items)}</div>` : `<div class="card muted">עדיין אין השקעות. הוסיפו את הראשונה בלשונית "השקעות".</div>`}`);
+        <div class="card" id="dist">${distHtml()}</div>`);
       if (miss.length) $(".hero").insertAdjacentHTML("afterend", `<div class="card"><div class="muted">${miss.length} השקעות ללא סכום הפקדות, ולכן הרווח שלהן לא נכלל בחישוב. הקישו כדי להשלים:</div>${miss.slice(0, 6).map(x => `<div style="padding:10px 0;border-top:1px solid var(--line);cursor:pointer" onclick="S.tab='inv';S.sel='${x.id}';render()"><b>${esc(x.name)}</b></div>`).join("")}</div>`);
-      if (L.length) { $("#view").insertAdjacentHTML("beforeend", '<div class="card" id="hist"><div class="muted">טוען גרף…</div></div>'); S.L2 = L.filter(x => x.dep > 0); S.R = await rawData(); drawHist(); homeAlerts(L, f);
+      if (L.length) { $("#view").insertAdjacentHTML("beforeend", '<div class="card" id="hist"><div class="muted">טוען גרף…</div></div>'); S.hsOn = true; S.L2 = histPick(); S.R = await rawData(); drawHist(); homeAlerts(L, f);
         const DY = { monthly: 35, quarterly: 100, yearly: 380 }, st = L.filter(x => { const c = x.report_cadence || "monthly"; return c !== "none" && (!x.hasVal || Date.now() - new Date(x.asOf) > DY[c] * 864e5); });
         if (st.length) $("#view").insertAdjacentHTML("beforeend", `<div class="card"><h2>דוחות לעדכון</h2>${st.slice(0, 6).map(x => `<div style="padding:10px 0;border-top:1px solid var(--line);cursor:pointer" onclick="S.tab='inv';S.sel='${x.id}';render()"><b>${esc(x.name)}</b> <span class="muted">· ${x.hasVal ? "עודכן " + esc(x.asOf) : "ללא עדכון"}</span></div>`).join("")}</div>`);
         const fee = L.reduce((a, x) => a + annFee(x), 0);
@@ -371,7 +371,7 @@ async function detail(id) {
       ${ev.length ? '<div class="muted" style="margin-top:8px">הקשה על שורה לעריכת הסכום והתאריך.</div>' : ""}</div>
     <button class="ghost" onclick="S.ed=S.cur;S.sel=null;S.add=1;render()">עריכת פרטי ההשקעה</button>
     <button class="ghost" style="color:var(--bad)" onclick="delInv('${id}')">מחיקת ההשקעה</button>`);
-  S.L2 = [x]; S.R = { t: tr.data || [], v: va.data || [] }; drawHist();
+  S.hsOn = false; S.L2 = [x]; S.R = { t: tr.data || [], v: va.data || [] }; drawHist();
 }
 function fixDep(id) {
   const x = S.cur;
@@ -521,7 +521,7 @@ function drawHist0() {
   const W = 320, H = 150, P = 8, all = ser.flatMap(p => [p.v, p.dep]), hi = Math.max(...all, 1), lo = Math.max(0, Math.min(...all) * .85);
   S.X = i => P + i * (W - 2 * P) / (ser.length - 1); S.Y = v => H - P - (v - lo) / (hi - lo || 1) * (H - 2 * P);
   const path = k => ser.map((p, i) => (i ? "L" : "M") + S.X(i).toFixed(1) + " " + S.Y(p[k]).toFixed(1)).join("");
-  el.innerHTML = `<h2>התפתחות ההון</h2><div style="display:flex;gap:12px;margin-bottom:6px">${stat("רווח מתחילת החודש", m[n - 2])}${stat("רווח ב־12 חודשים", yp)}</div>${seg}
+  el.innerHTML = `<h2>התפתחות ההון</h2>${S.hsOn ? histSeg() : ""}<div style="display:flex;gap:12px;margin-bottom:6px">${stat("רווח מתחילת החודש", m[n - 2])}${stat("רווח ב־12 חודשים", yp)}</div>${seg}
     <svg viewBox="0 0 ${W} ${H}" dir="ltr" style="width:100%;display:block" onclick="pickPt(event)"><path d="${path("dep")}" fill="none" stroke="var(--muted)" stroke-width="2" stroke-dasharray="4 4"/>
     <path d="${path("v")}" fill="none" stroke="var(--accent)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/><circle id="dot" r="5" fill="var(--accent)"/></svg>
     <div class="muted" style="margin:6px 0">קו מלא: שווי · מקווקו: הפקדות נטו. בין עדכוני שווי זו הערכה${S.L2.some(x => x.valuation_mode === "index") ? " לפי מדד ה-S&P" : ""}${S.L2.some(x => x.fee_pct) ? ", כולל דמי ניהול" : ""}. הקישו על הגרף לפרטים.</div><div id="tip"></div>`;
@@ -855,6 +855,24 @@ async function drawBuckets() {
     ${r.data.map(t => `<div style="display:flex;align-items:center;gap:10px;padding:6px 0"><span style="flex:1">${esc(t.name)}</span><select onchange="setBucket('${t.id}',this.value)" style="width:150px;margin:0"><option value="investments"${t.bucket === "investments" ? " selected" : ""}>הון נזיל</option><option value="savings"${t.bucket === "savings" ? " selected" : ""}>פנסיה והשתלמות</option><option value="property"${t.bucket === "property" ? " selected" : ""}>נדל״ן</option></select></div>`).join("") || '<div class="muted">אין עדיין סוגים.</div>'}</div>`;
 }
 async function setBucket(id, b) { const r = await SB.from("asset_types").update({ bucket: b }).eq("id", id); toast(r.error ? r.error.message : "נשמר ✓"); }
+
+function distHtml() {
+  const LA = S.LA || [], sc = S.ds || "all", g = S.dg || "type", nm = Object.fromEntries((S.mem || []).map(m => [m.user_id, m.display_name]));
+  const L = sc === "all" ? LA : LA.filter(x => x.bucket === "investments");
+  const wv = x => x.bucket === "property" ? (x.hasVal ? x.val - (x.rem || 0) : x.val) : x.val;
+  const key = x => g === "type" ? (x.asset_types && x.asset_types.name) || "ללא סוג" : g === "horizon" ? HZ[x.horizon] || "—" : g === "inst" ? (x.institutions && x.institutions.name) || "ללא בית השקעות" : (x.owner_user_id ? nm[x.owner_user_id] || "—" : "משותף");
+  const G = {}; L.forEach(x => G[key(x)] = (G[key(x)] || 0) + wv(x));
+  const items = Object.entries(G).map(([n, v]) => ({ n, v })).filter(x => x.v > 0).sort((a, b) => b.v - a.v);
+  const sg = (arr, cur, fn) => `<div class="seg">${arr.map(([k, l]) => `<button class="${cur === k ? "on" : ""}" onclick="${fn}('${k}')">${l}</button>`).join("")}</div>`;
+  return `<h2>חלוקה</h2>${sg([["all", "כל הנכסים"], ["liq", "הון נזיל"]], sc, "setDs")}${sg([["type", "סוג"], ["horizon", "טווח"], ["inst", "בית השקעות"], ["owner", "בעלות"]], g, "setDg")}${items.length ? donut(items) : '<div class="muted">אין נתונים להצגה</div>'}${sc === "all" ? '<div class="muted">נדל״ן מוצג לפי הון עצמי. החלוקה להמחשה בלבד, ולא סך הון.</div>' : ""}`;
+}
+const setDs = k => { S.ds = k; $("#dist").innerHTML = distHtml(); }, setDg = k => { S.dg = k; $("#dist").innerHTML = distHtml(); };
+function histPick() {
+  const A = (S.LA || []).filter(x => x.dep > 0), k = S.hs || "liq";
+  return k === "sav" ? A.filter(x => x.bucket === "savings") : k === "all" ? A.filter(x => x.bucket !== "property") : A.filter(x => x.bucket === "investments");
+}
+const histScope = k => { S.hs = k; S.L2 = histPick(); drawHist(); };
+const histSeg = () => `<div class="seg">${[["liq", "הון נזיל"], ["sav", "פנסיה והשתלמות"], ["all", "הכול, ללא נדל״ן"]].map(([k, l]) => `<button class="${(S.hs || "liq") === k ? "on" : ""}" onclick="histScope('${k}')">${l}</button>`).join("")}</div>`;
 
 boot();
 </script>
