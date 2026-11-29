@@ -261,8 +261,7 @@ const views = {
         const fee = L.reduce((a, x) => a + annFee(x), 0);
         if (fee > 0) $("#view").insertAdjacentHTML("beforeend", `<div class="card"><div class="muted">דמי ניהול שנתיים משוערים</div><div class="n">${fmt(fee)}</div></div>`);
         const tv = L.reduce((a, x) => a + x.val, 0);
-        if (tv > 0 && L.length > 1) { const top = [...L].sort((a, b) => b.val - a.val)[0], idx = L.filter(x => x.valuation_mode === "index").reduce((a, x) => a + x.val, 0), ni = new Set(L.map(x => x.institution_id).filter(Boolean)).size, usd = L.filter(x => x.cur === "USD" || (x.valuation_mode === "index" && x.cur === "ILS" && !x.fx_hedged)).reduce((a, x) => a + x.val, 0), hot = top.val / tv > 0.5;
-          $("#view").insertAdjacentHTML("beforeend", `<div class="card"><h2>פיזור וסיכון</h2>${[["ההשקעה הגדולה ביותר", esc(top.name) + " · " + (top.val / tv * 100).toFixed(0) + "%", hot], ["צמוד ל-S&amp;P 500", (idx / tv * 100).toFixed(0) + "%", false], ["חשיפה לדולר", (usd / tv * 100).toFixed(0) + "%", false], ["בתי השקעות", ni, false]].map(([l, v, w]) => `<div style="display:flex;justify-content:space-between;padding:8px 0;border-top:1px solid var(--line)"><span class="muted">${l}</span><b${w ? ' style="color:var(--bad)"' : ""}>${v}</b></div>`).join("")}${hot ? '<div class="muted" style="margin-top:6px">יותר ממחצית ההון מרוכזת בהשקעה אחת.</div>' : ""}</div>`); }
+        if (LA.length > 1) { $("#view").insertAdjacentHTML("beforeend", '<div class="card" id="risk"></div>'); $("#risk").innerHTML = riskHtml(); }
         if (f === "all") { const lb = await SB.from("liabilities").select("balance"), ld = (lb.data || []).reduce((a, x) => a + Number(x.balance), 0);
           if (ld > 0 || sv > 0 || eqP > 0) $("#view").insertAdjacentHTML("beforeend", `<div class="card"><div class="row" style="margin:0"><div style="flex:1"><div class="muted">התחייבויות</div><div class="n">${fmt(ld)}</div></div><div style="flex:1"><div class="muted">הון נקי כולל (כל הקטגוריות)</div><div class="n">${fmt(tv + sv + eqP - ld)}</div></div></div></div>`); } }
       homeIns(f);
@@ -880,6 +879,23 @@ const histSeg = () => `<div class="seg">${[["liq", "הון נזיל"], ["sav", "
 async function setInvBucket(id, b) {
   const r = await SB.from("investments").update({ bucket_override: b }).eq("id", id);
   toast(r.error ? "צריך להריץ פעם אחת את פקודת ה-SQL של הקטגוריה ב-Supabase" : "נשמר ✓"); render();
+}
+const setRs = k => { S.rs = k; $("#risk").innerHTML = riskHtml(); };
+function riskHtml() {
+  const sc = S.rs || "liq", wv = x => x.bucket === "property" ? (x.hasVal ? x.val - (x.rem || 0) : x.val) : x.val;
+  const L = (S.LA || []).filter(x => sc === "all" ? true : x.bucket === "investments");
+  const base = L.reduce((a, x) => a + Math.max(0, wv(x)), 0);
+  const seg = `<div class="seg">${[["liq", "הון נזיל"], ["all", "כל הנכסים"]].map(([k, l]) => `<button class="${sc === k ? "on" : ""}" onclick="setRs('${k}')">${l}</button>`).join("")}</div>`;
+  if (!(base > 0)) return `<h2>פיזור וסיכון</h2>${seg}<div class="muted">אין נתונים להצגה</div>`;
+  const isSP = x => x.valuation_mode === "index" || /s\s*&\s*p|sp\s*500|ס.?אנד|500/i.test((x.name || "") + " " + (x.track || ""));
+  const top = [...L].sort((a, b) => wv(b) - wv(a))[0], sp = L.filter(isSP).reduce((a, x) => a + wv(x), 0),
+    usd = L.filter(x => x.cur === "USD" || (isSP(x) && x.cur === "ILS" && !x.fx_hedged)).reduce((a, x) => a + wv(x), 0),
+    ni = new Set(L.map(x => x.institution_id).filter(Boolean)).size, hot = L.length > 1 && wv(top) / base > 0.5;
+  const row = (l, v, w) => `<div style="display:flex;justify-content:space-between;padding:8px 0;border-top:1px solid var(--line)"><span class="muted">${l}</span><b${w ? ' style="color:var(--bad)"' : ""}>${v}</b></div>`;
+  return `<h2>פיזור וסיכון</h2>${seg}<div class="muted">מחושב מתוך ${fmt(base)}${sc === "all" ? " (נדל״ן לפי הון עצמי)" : ""}</div>
+    ${row("ההשקעה הגדולה ביותר", esc(top.name) + " · " + (wv(top) / base * 100).toFixed(0) + "%", hot)}${row("צמוד ל-S&amp;P 500", (sp / base * 100).toFixed(0) + "%")}${row("חשיפה לדולר", (usd / base * 100).toFixed(0) + "%")}${row("בתי השקעות", ni)}
+    ${hot ? '<div class="muted" style="margin-top:6px">יותר ממחצית הסכום מרוכזת בהשקעה אחת.</div>' : ""}
+    <div class="muted" style="margin-top:6px">קרן שקלית העוקבת אחרי S&amp;P נחשבת חשיפה לדולר, אלא אם סומנה כמגודרת מטבע.</div>`;
 }
 boot();
 </script>
