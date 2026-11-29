@@ -204,8 +204,8 @@ async function loadAll() {
       const fr = (r.fee_pct || 0) / 100; if (r.fee_basis === "profit") { const gn = v - (Number(l.value) + aft); if (gn > 0) v -= gn * fr; } else v *= 1 - fr * (Date.now() - new Date(l.as_of)) / 31557600000; } }
     if (l && r.valuation_mode === "public_fund" && S.pf && S.pf.byId[r.public_fund_id]) { const g = pfGrowth(r, l.as_of, null); if (g) { v = Number(l.value) * g.f + aft; est = true; estSrc = "תשואות ציבוריות של הקרן עד " + g.last; } }
     const cur = r.currency || "ILS", k = cur === "ILS" ? 1 : (S.fx && S.fx[cur]) || null;
-    const kk = k || 1, isP = r.asset_types && r.asset_types.bucket === "property" && r.purchase_price != null, plBase = (isP ? Number(r.purchase_price) : d) * kk;
-    return { ...r, bucket: (r.asset_types && r.asset_types.bucket) || "investments", rem: r.purchase_price != null ? Math.max(0, Number(r.purchase_price) - d) * kk : null, plBase, pl: isP && !l ? 0 : v * kk - plBase, cur, fxk: k || 1, noFx: cur !== "ILS" && !k, dep: d * (k || 1), val: v * (k || 1), valC: v, depC: d, est, estSrc, fxMiss, asOf: l && l.as_of, srcLabel: l && l.source_label, hasVal: !!l };
+    const kk = k || 1, isP = (r.bucket_override || (r.asset_types && r.asset_types.bucket)) === "property" && r.purchase_price != null, plBase = (isP ? Number(r.purchase_price) : d) * kk;
+    return { ...r, bucket: r.bucket_override || (r.asset_types && r.asset_types.bucket) || "investments", rem: r.purchase_price != null ? Math.max(0, Number(r.purchase_price) - d) * kk : null, plBase, pl: isP && !l ? 0 : v * kk - plBase, cur, fxk: k || 1, noFx: cur !== "ILS" && !k, dep: d * (k || 1), val: v * (k || 1), valC: v, depC: d, est, estSrc, fxMiss, asOf: l && l.as_of, srcLabel: l && l.source_label, hasVal: !!l };
   });
 }
 
@@ -354,6 +354,7 @@ async function detail(id) {
       <div class="chip">${ok ? `${p >= 0 ? "▲" : "▼"} ${fmt(Math.abs(p))} · ${Math.abs(pc).toFixed(1)}%` : "אין נתוני הפקדות"}</div>
       <div class="sm">${x.cur !== "ILS" ? fmtC(x.valC, x.cur) + " · שער " + (x.fxk || 0).toFixed(3) + " · " : ""}${x.noFx ? "אין שער המרה זמין, הסכום מוצג כאילו הוא בשקלים · " : ""}${x.fxMiss ? "ההערכה לא כוללת את שינוי שער הדולר (אין נתוני שער) · " : ""}${x.hasVal ? "עודכן " + esc(x.asOf) + " · מקור: " + esc(x.srcLabel || "הוזן ידנית") + (x.est ? " · השווי הנוכחי הוא הערכה לפי " + (x.estSrc || "S&P 500") + ", לא שווי רשמי" : "") : "אין עדכון שווי, מוצג סכום ההפקדות"}</div></div>
     <div class="muted" style="margin:10px 2px">${tags}</div>
+    <div class="muted" style="margin:0 2px">קטגוריה</div><div class="seg">${[["investments", "הון נזיל"], ["savings", "פנסיה והשתלמות"], ["property", "נדל״ן"]].map(([k, l]) => `<button class="${x.bucket === k ? "on" : ""}" onclick="setInvBucket('${id}','${k}')">${l}</button>`).join("")}</div>
     ${ok ? "" : `<div class="card"><div class="muted">כדי לחשב רווח ואחוזים צריך לדעת כמה הופקד בסך הכול.</div><button onclick="fixDep('${id}')">עדכון סך ההפקדות</button></div>`}
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px">
       ${m("הפקדות נטו", fmt(x.dep))}${m("רווח / הפסד", ok ? sg + fmt(Math.abs(p)) : "—", ok ? col : "")}
@@ -428,6 +429,7 @@ async function addForm() {
     <button class="ghost" onclick="newItem('institutions')">➕ בית השקעות חדש</button><br><br>
     <label>סוג השקעה</label><select id="f_t"><option value="">—</option>${opt(ty.data, "id", "name")}</select>
     <button class="ghost" onclick="newItem('asset_types')">➕ סוג חדש</button><br><br>
+    <label>קטגוריה</label><select id="f_bk"><option value="">לפי סוג ההשקעה</option><option value="investments">הון נזיל</option><option value="savings">פנסיה והשתלמות (לא נזיל)</option><option value="property">נדל״ן</option></select>
     <div id="re_box" style="display:none"><label>מחיר רכישה מלא של הנכס (במטבע ההשקעה)</label><input id="f_pp" inputmode="decimal" dir="ltr"><label>מועד תשלום היתרה או מסירה</label><input id="f_dd" type="date" dir="ltr"><label>שכירות חודשית צפויה (אופציונלי)</label><input id="f_mr" inputmode="decimal" dir="ltr"></div>
     <label>בעלות</label><select id="f_o"><option value="">משותף</option>${opt(mem.data, "user_id", "display_name")}</select><br><br>
     <label>טווח</label><select id="f_h"><option value="long">ארוך</option><option value="medium">בינוני</option><option value="short">קצר</option></select><br><br>
@@ -443,9 +445,9 @@ async function addForm() {
     <div class="row"><div style="flex:1"><label>תשואה שנתית צפויה (%)</label><input id="f_er" inputmode="decimal" dir="ltr"></div><div style="flex:1"><label>הפקדה חודשית מתוכננת (₪)</label><input id="f_md" inputmode="decimal" dir="ltr"></div></div>
     <label>תדירות דוחות מבית ההשקעות</label><select id="f_rc"><option value="monthly">חודשי</option><option value="quarterly">רבעוני</option><option value="yearly">שנתי</option><option value="none">ללא תזכורת</option></select>
     <button onclick="saveInv()">שמירה</button></div>`);
-  ["f_n", "f_k"].forEach(k => $("#" + k).addEventListener("input", autoMode)); $("#f_m").addEventListener("change", pfToggle); $("#f_t").addEventListener("change", reToggle);
+  ["f_n", "f_k"].forEach(k => $("#" + k).addEventListener("input", autoMode)); $("#f_m").addEventListener("change", pfToggle); $("#f_t").addEventListener("change", reToggle); $("#f_bk").addEventListener("change", reToggle);
   if (S.ed) { const e = S.ed; $("#f_i").value = e.institution_id || ""; $("#f_t").value = e.type_id || ""; $("#f_o").value = e.owner_user_id || "";
-    $("#f_h").value = e.horizon; $("#f_k").value = e.track || ""; $("#f_s").value = e.started_on || ""; $("#f_m").value = e.valuation_mode === "index" || e.valuation_mode === "public_fund" ? e.valuation_mode : "manual"; $("#f_fb").value = e.fee_basis || "balance"; $("#f_rc").value = e.report_cadence || "monthly"; $("#f_pid").value = e.public_fund_id || ""; pfToggle(); $("#f_pp").value = e.purchase_price == null ? "" : e.purchase_price; $("#f_dd").value = e.due_date || ""; $("#f_mr").value = e.monthly_rent == null ? "" : e.monthly_rent; reToggle(); $("#f_cu").value = e.currency || "ILS"; $("#f_hg").value = e.fx_hedged ? "1" : "0"; $("#f_er").value = e.expected_return == null ? "" : e.expected_return; $("#f_md").value = e.monthly_deposit == null ? "" : e.monthly_deposit; $("#f_f").value = e.fee_pct == null ? "" : e.fee_pct; }
+    $("#f_h").value = e.horizon; $("#f_k").value = e.track || ""; $("#f_s").value = e.started_on || ""; $("#f_m").value = e.valuation_mode === "index" || e.valuation_mode === "public_fund" ? e.valuation_mode : "manual"; $("#f_fb").value = e.fee_basis || "balance"; $("#f_rc").value = e.report_cadence || "monthly"; $("#f_pid").value = e.public_fund_id || ""; pfToggle(); $("#f_pp").value = e.purchase_price == null ? "" : e.purchase_price; $("#f_dd").value = e.due_date || ""; $("#f_mr").value = e.monthly_rent == null ? "" : e.monthly_rent; $("#f_bk").value = e.bucket_override || ""; reToggle(); $("#f_cu").value = e.currency || "ILS"; $("#f_hg").value = e.fx_hedged ? "1" : "0"; $("#f_er").value = e.expected_return == null ? "" : e.expected_return; $("#f_md").value = e.monthly_deposit == null ? "" : e.monthly_deposit; $("#f_f").value = e.fee_pct == null ? "" : e.fee_pct; }
 }
 async function newItem(tbl) {
   S.dn = $("#f_n").value;
@@ -473,6 +475,7 @@ async function saveInv() {
   if ($("#f_pp").value !== "" || (S.ed && S.ed.purchase_price !== undefined)) row.purchase_price = parseFloat($("#f_pp").value.replace(/,/g, "")) || null;
   if ($("#f_dd").value || (S.ed && S.ed.due_date !== undefined)) row.due_date = $("#f_dd").value || null;
   if ($("#f_mr").value !== "" || (S.ed && S.ed.monthly_rent !== undefined)) row.monthly_rent = parseFloat($("#f_mr").value.replace(/,/g, "")) || null;
+  if ($("#f_bk").value || (S.ed && S.ed.bucket_override !== undefined)) row.bucket_override = $("#f_bk").value || null;
   if ($("#f_hg").value === "1" || (S.ed && S.ed.fx_hedged !== undefined)) row.fx_hedged = $("#f_hg").value === "1";
   const r = S.ed ? await SB.from("investments").update(row).eq("id", S.ed.id)
                  : await SB.from("investments").insert({ household_id: S.m.household_id, ...row }).select("id").single();
@@ -847,7 +850,7 @@ function propCard(x) {
     ${yld != null ? row("שכירות חודשית", fmtC(rent, x.cur)) + row("תשואת שכירות שנתית", yld.toFixed(1) + "%") : ""}
     <div class="muted" style="margin-top:8px">עדכנו את שווי השוק דרך "עדכון שווי", לפי הערכת שמאי או עסקאות דומות. כשתיקחו משכנתא, הוסיפו אותה בלשונית עוד ← התחייבויות.</div></div>`;
 }
-const reToggle = () => { const b = $("#re_box"); if (b) b.style.display = (S.tyB || {})[$("#f_t").value] === "property" ? "block" : "none"; };
+const reToggle = () => { const b = $("#re_box"); if (b) b.style.display = ($("#f_bk").value || (S.tyB || {})[$("#f_t").value]) === "property" ? "block" : "none"; };
 async function drawBuckets() {
   const el = $("#bkt"); if (!el) return;
   const r = await SB.from("asset_types").select("id,name,bucket").order("name"); if (!$("#bkt") || r.error) return;
@@ -874,6 +877,10 @@ function histPick() {
 const histScope = k => { S.hs = k; S.L2 = histPick(); drawHist(); };
 const histSeg = () => `<div class="seg">${[["liq", "הון נזיל"], ["sav", "פנסיה והשתלמות"], ["all", "הכול, ללא נדל״ן"]].map(([k, l]) => `<button class="${(S.hs || "liq") === k ? "on" : ""}" onclick="histScope('${k}')">${l}</button>`).join("")}</div>`;
 
+async function setInvBucket(id, b) {
+  const r = await SB.from("investments").update({ bucket_override: b }).eq("id", id);
+  toast(r.error ? "צריך להריץ פעם אחת את פקודת ה-SQL של הקטגוריה ב-Supabase" : "נשמר ✓"); render();
+}
 boot();
 </script>
 </body>
