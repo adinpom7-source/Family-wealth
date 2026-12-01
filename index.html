@@ -73,6 +73,11 @@ nav button{margin:0;padding:8px 2px;border-radius:20px}
 nav button.on{background:color-mix(in srgb,var(--accent) 16%,transparent)}
 main{padding-bottom:120px}
 .logo{width:104px;height:104px;display:block;margin:0 auto 6px;border-radius:24px;box-shadow:0 8px 24px #1e1b4b22}
+/* motion + print */
+@keyframes rise{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+main>*{animation:rise .45s cubic-bezier(.2,.8,.2,1) both}
+main>*:nth-child(2){animation-delay:.05s}main>*:nth-child(3){animation-delay:.1s}main>*:nth-child(4){animation-delay:.15s}main>*:nth-child(5){animation-delay:.2s}
+@media print{nav,header,.noprint,.seg{display:none!important}body{background:#fff!important;color:#000}main{padding:0!important;max-width:none!important}.card{box-shadow:none!important;border:1px solid #ccc;break-inside:avoid;background:#fff!important}}
 </style>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Heebo:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 </head>
@@ -173,7 +178,7 @@ function render() {
   const dark = document.documentElement.dataset.theme === "dark";
   $("#app").innerHTML = `
     <header><h1 style="display:flex;align-items:center;gap:10px"><img src="${LOGO}" alt="" style="width:30px;height:30px;border-radius:8px">${esc(S.m.households.name)}</h1>
-      <button class="ghost icon" onclick="toggleHide()" aria-label="הסתרת סכומים">${S.hide ? "🙈" : "👁"}</button><button class="ghost icon" onclick="toggleTheme()" aria-label="מצב כהה/בהיר">${dark ? "☀️" : "🌙"}</button></header>
+      <button class="ghost icon" onclick="refreshAll()" aria-label="רענון">↻</button><button class="ghost icon" onclick="toggleHide()" aria-label="הסתרת סכומים">${S.hide ? "🙈" : "👁"}</button><button class="ghost icon" onclick="toggleTheme()" aria-label="מצב כהה/בהיר">${dark ? "☀️" : "🌙"}</button></header>
     <main id="view"></main>
     <nav>${TABS.map(([k,i,l]) => `<button class="${S.tab===k?"on":""}" onclick="go('${k}')"><span class="i">${i}</span>${l}</button>`).join("")}</nav>`;
   views[S.tab]();
@@ -267,6 +272,7 @@ const views = {
         if (f === "all") { const lb = await SB.from("liabilities").select("balance"), ld = (lb.data || []).reduce((a, x) => a + Number(x.balance), 0);
           if (ld > 0 || sv > 0 || eqP > 0) $("#view").insertAdjacentHTML("beforeend", `<div class="card"><div class="row" style="margin:0"><div style="flex:1"><div class="muted">התחייבויות</div><div class="n">${fmt(ld)}</div></div><div style="flex:1"><div class="muted">הון נקי כולל (כל הקטגוריות)</div><div class="n">${fmt(tv + sv + eqP - ld)}</div></div></div></div>`); } }
       homeIns(f);
+      if (!S.cu) { S.cu = 1; countUp(".hero .hbig"); }
     } catch (e) { V(`<div class="err">${esc(e.message)}</div>`); }
   },
   async inv() {
@@ -302,8 +308,10 @@ const views = {
     } catch (e) { $("#gl").innerHTML = `<div class="err">${esc(e.message)}</div>`; }
   },
   tools() {
-    const t = S.tt || "calc", seg = `<div class="seg">${[["calc", "מחשבון"], ["fc", "תחזית"], ["mkt", "שוק"]].map(([k, l]) => `<button class="${t === k ? "on" : ""}" onclick="S.tt='${k}';render()">${l}</button>`).join("")}</div>`;
+    const t = S.tt || "calc", seg = `<div class="seg" style="flex-wrap:wrap">${[["calc", "מחשבון"], ["mg", "משכנתא"], ["fc", "תחזית"], ["rp", "דוחות"], ["mkt", "שוק"]].map(([k, l]) => `<button class="${t === k ? "on" : ""}" onclick="S.tt='${k}';render()">${l}</button>`).join("")}</div>`;
     if (t === "mkt") return market(seg);
+    if (t === "mg") return mortgage(seg);
+    if (t === "rp") return reportView(seg);
     if (t === "fc") return forecast(seg);
     const f = (id, l, v) => `<div style="flex:1"><label>${l}</label><input id="c_${id}" inputmode="decimal" dir="ltr" value="${v}" oninput="drawCalc()"></div>`;
     V(seg + `<div class="card"><h2>מחשבון ריבית דריבית</h2>
@@ -318,7 +326,7 @@ const views = {
   more() {
     V(`<div class="card"><h2>שלום ${esc(S.m.display_name)}</h2><div class="muted">קוד להצטרפות בן/בת הזוג:</div>
       <div class="code">${esc(S.m.households.join_code)}</div></div>
-      <div id="bkt"></div><div id="alloc"></div><div id="liab"></div><div class="card"><button class="ghost" onclick="exportCsv()">ייצוא נתונים ל-CSV (נפתח ב-Excel)</button><button class="ghost" onclick="signOut()">יציאה</button></div>`);
+      <div id="bkt"></div><div id="alloc"></div><div id="liab"></div><div class="card"><button class="ghost" onclick="exportCsv()">ייצוא נתונים ל-CSV (נפתח ב-Excel)</button><button class="ghost" onclick="exportBackup()">גיבוי מלא (קובץ JSON)</button><div class="muted" style="margin:6px 0 4px">${bkText()}</div><button class="ghost" onclick="signOut()">יציאה</button></div>`);
     drawLiab(); drawAlloc(); drawBuckets();
   }
 };
@@ -786,6 +794,7 @@ async function homeAlerts(L, f) {
       else if (ch >= 5) push("var(--accent)", `עלייה של ${ch.toFixed(1)}% בשווי מאז סוף החודש הקודם, לא כולל הפקדות`); } }
   L.filter(x => (x.fee_pct || 0) >= 1).forEach(x => push("#D97706", `דמי ניהול גבוהים: ${x.name} (${x.fee_pct}%)`));
   if (L.some(x => x.valuation_mode === "index") && S.mkMeta && Date.now() - new Date(S.mkMeta.updated) > 4 * 864e5) push("#D97706", "נתוני המדד לא התעדכנו כבר כמה ימים, ההערכות עשויות להיות מיושנות");
+  try { const lb = localStorage.getItem("lastBackup"); if (lb && Date.now() - new Date(lb) > 45 * 864e5) push("#D97706", "עברו יותר מ-45 יום מהגיבוי הידני האחרון (עוד ← גיבוי מלא)"); } catch (e) {}
   if (!A.length || !$(".hero")) return;
   $(".hero").insertAdjacentHTML("afterend", `<div class="card"><h2>התראות</h2>${A.slice(0, 6).map(a => `<div style="display:flex;gap:10px;align-items:center;padding:9px 0;border-top:1px solid var(--line)"><span style="width:9px;height:9px;border-radius:50%;background:${a.c};flex:none"></span><span>${esc(a.t)}</span></div>`).join("")}</div>`);
 }
@@ -899,6 +908,146 @@ function riskHtml() {
     ${hot ? '<div class="muted" style="margin-top:6px">יותר ממחצית הסכום מרוכזת בהשקעה אחת.</div>' : ""}
     <div class="muted" style="margin-top:6px">קרן שקלית העוקבת אחרי S&amp;P נחשבת חשיפה לדולר, אלא אם סומנה כמגודרת מטבע.</div>`;
 }
+/* ===== mortgage calculator ===== */
+const MT = { prime: ["פריים", 0, "var"], kl: ["קבועה לא צמודה", 0, "fix"], kz: ["קבועה צמודה", 1, "fix"], m5l: ["משתנה כל 5 שנים, לא צמודה", 0, "v5"], m5z: ["משתנה כל 5 שנים, צמודה", 1, "v5"] };
+const MP = { balanced: ["מאוזן", [["prime", 34, 4.15, 25], ["kl", 33, 4.9, 25], ["kz", 33, 3.4, 25]]], stable: ["יציב, רוב קבוע", [["kl", 50, 4.9, 25], ["kz", 25, 3.4, 25], ["prime", 25, 4.15, 25]]],
+  prime: ["מקסימום משתנה", [["prime", 66, 4.15, 25], ["kl", 34, 4.9, 25]]], nolink: ["ללא הצמדה", [["prime", 40, 4.15, 25], ["kl", 40, 4.9, 25], ["m5l", 20, 4.5, 25]]] };
+const mgN = v => parseFloat(String(v).replace(/,/g, "")) || 0;
+function mgSim(M) {
+  const cpiM = Math.pow(1 + M.cpi / 100, 1 / 12) - 1, T = M.tracks.map(t => ({ ...t, B: M.loan * t.pct / 100, n: Math.round(t.yrs * 12) }));
+  let m = 0, total = 0, first = 0, max = 0; const yearly = [{ y: 0, bal: M.loan, cum: 0 }], per = T.map(() => 0);
+  while (m < 360 && T.some(t => t.B > 0.5)) {
+    m++; let sched = 0, pay = 0;
+    T.forEach((t, i) => {
+      if (t.B <= 0.5) return;
+      if (MT[t.type][1]) t.B *= 1 + cpiM;
+      const k = MT[t.type][2], rate = Math.max(0, t.rate + ((k === "var" && m > 12) || (k === "v5" && m > 60) ? M.shock : 0)), r = rate / 1200, left = Math.max(1, t.n - m + 1), it = t.B * r;
+      if (t.pr == null) t.pr = rate;
+      let pr;
+      if (t.am === "eq") pr = t.pre ? t.fixPr : t.B / left;
+      else if (t.pre) {
+        if (rate !== t.pr) { const o = t.pr / 1200, ne = (o > 0 && t.fixPay > t.B * o) ? Math.ceil(-Math.log(1 - t.B * o / t.fixPay) / Math.log(1 + o)) : left; t.fixPay = r > 0 ? t.B * r / (1 - Math.pow(1 + r, -Math.max(1, ne))) : t.B / Math.max(1, ne); }
+        pr = t.fixPay - it;
+      } else pr = r > 0 ? t.B * r / (1 - Math.pow(1 + r, -left)) - it : t.B / left;
+      pr = Math.min(t.B, Math.max(0, pr)); t.pr = rate; t.lastPr = pr; t.lastPay = it + pr;
+      sched += it + pr; per[i] += it + pr; t.B -= pr;
+    });
+    pay = sched; let ex = M.extra;
+    while (ex > 0.5) { const t = T.filter(q => q.B > 0.5).sort((a, b) => b.rate - a.rate)[0]; if (!t) break; const x = Math.min(ex, t.B); t.B -= x; ex -= x; pay += x; per[T.indexOf(t)] += x; if (!t.pre) { t.pre = true; t.fixPay = t.lastPay; t.fixPr = t.lastPr; } }
+    total += pay; if (m === 1) first = sched; max = Math.max(max, sched);
+    if (m % 12 === 0) yearly.push({ y: m / 12, bal: T.reduce((a, t) => a + Math.max(0, t.B), 0), cum: total });
+  }
+  if (m % 12) yearly.push({ y: Math.ceil(m / 12), bal: 0, cum: total });
+  return { first, max, total, cost: total - M.loan, months: m, yearly, per, tracks: M.tracks };
+}
+async function mortgage(seg) {
+  V(seg + `<div id="mg" class="muted" style="padding:16px 0">טוען…</div>`);
+  if (!S.mg) {
+    const L = await loadAll(), p = L.filter(x => x.bucket === "property" && x.purchase_price != null), val = p.reduce((a, x) => a + Number(x.purchase_price) * (x.fxk || 1), 0), rem = p.reduce((a, x) => a + (x.rem || 0), 0);
+    S.mg = { value: val || 2000000, loan: rem || Math.round((val || 2000000) * 0.75), income: 25000, ptype: "first", cpi: 2.5, shock: 0, extra: 0, fromProp: !!val, preset: "balanced", tracks: MP.balanced[1].map(([type, pct, rate, yrs]) => ({ type, pct, rate, yrs, am: "sp" })) };
+  }
+  if ($("#mg")) drawMg();
+}
+function drawMg() {
+  const M = S.mg, f = (k, l, v, st) => `<div style="flex:1"><label>${l}</label><input inputmode="decimal" dir="ltr" value="${v}" oninput="mgSet('${k}',this.value)"></div>`;
+  $("#mg").outerHTML = `<div id="mg"><div class="card"><h2>פרטי העסקה</h2>${M.fromProp ? '<div class="muted">הערכים מולאו מנתוני הדירה שלכם, וניתן לשנות אותם.</div>' : ""}
+    <div class="row">${f("value", "שווי הנכס (₪)", M.value)}${f("loan", "סכום ההלוואה (₪)", M.loan)}</div>
+    <div class="row">${f("income", "הכנסה נטו חודשית (₪)", M.income)}<div style="flex:1"><label>סוג הנכס</label><select onchange="mgSet('ptype',this.value)"><option value="first"${M.ptype === "first" ? " selected" : ""}>דירה יחידה</option><option value="repl"${M.ptype === "repl" ? " selected" : ""}>דירה חליפית</option><option value="inv"${M.ptype === "inv" ? " selected" : ""}>דירה להשקעה</option></select></div></div>
+    <div class="row">${f("cpi", "אינפלציה שנתית (%)", M.cpi)}${f("extra", "החזר נוסף חודשי (₪)", M.extra)}</div>
+    <label>תרחיש ריבית: שינוי בפריים ובמסלולים המשתנים</label><select onchange="mgSet('shock',this.value)">${[-1, 0, 1, 2, 3].map(v => `<option value="${v}"${M.shock === v ? " selected" : ""}>${v > 0 ? "+" : ""}${v} נקודות אחוז${v === 0 ? " (ללא שינוי)" : ""}</option>`).join("")}</select>
+    <div class="muted">השינוי חל בפריים אחרי שנה, ובמסלולי 5 השנים בעת החידוש. ריבית הפריים היא ריבית בנק ישראל ועוד 1.5%, ובאוקטובר 2026 עמדה על 4.75%.</div></div>
+    <div class="card"><h2>תמהיל המסלולים</h2><div class="seg" style="flex-wrap:wrap">${Object.entries(MP).map(([k, v]) => `<button class="${M.preset === k ? "on" : ""}" onclick="mgPreset('${k}')">${v[0]}</button>`).join("")}</div>
+    ${M.tracks.map((t, i) => `<div style="border-top:1px solid var(--line);padding:10px 0"><div style="display:flex;gap:8px;align-items:center"><select style="margin:0" onchange="mgT(${i},'type',this.value)">${Object.entries(MT).map(([k, v]) => `<option value="${k}"${t.type === k ? " selected" : ""}>${v[0]}</option>`).join("")}</select><button class="ghost" style="width:auto;margin:0;padding:8px 12px" onclick="mgDel(${i})">✕</button></div>
+      <div class="row" style="margin-top:6px"><div style="flex:1"><label>חלק (%)</label><input inputmode="decimal" dir="ltr" value="${t.pct}" oninput="mgT(${i},'pct',this.value)"></div><div style="flex:1"><label>ריבית (%)</label><input inputmode="decimal" dir="ltr" value="${t.rate}" oninput="mgT(${i},'rate',this.value)"></div>
+      <div style="flex:1"><label>שנים</label><input inputmode="decimal" dir="ltr" value="${t.yrs}" oninput="mgT(${i},'yrs',this.value)"></div></div>
+      <select onchange="mgT(${i},'am',this.value)"><option value="sp"${t.am === "sp" ? " selected" : ""}>שפיצר, החזר קבוע</option><option value="eq"${t.am === "eq" ? " selected" : ""}>קרן שווה, החזר יורד</option></select></div>`).join("")}
+    ${M.tracks.length < 5 ? '<button class="ghost" onclick="mgAdd()">הוספת מסלול</button>' : ""}<div class="muted" style="margin-top:8px">הריביות בתמהילים המוכנים הן לדוגמה בלבד. הזינו את ההצעות מהבנקים.</div></div><div id="mgr"></div><div id="mgs"></div></div>`;
+  mgRes(); drawMgSc();
+}
+function mgSet(k, v) { S.mg[k] = k === "ptype" ? v : mgN(v); mgRes(); }
+function mgT(i, k, v) { S.mg.tracks[i][k] = (k === "type" || k === "am") ? v : mgN(v); S.mg.preset = ""; if (k === "type" || k === "am") drawMg(); else mgRes(); }
+function mgPreset(k) { S.mg.preset = k; S.mg.tracks = MP[k][1].map(([type, pct, rate, yrs]) => ({ type, pct, rate, yrs, am: "sp" })); drawMg(); }
+function mgDel(i) { S.mg.tracks.splice(i, 1); S.mg.preset = ""; drawMg(); }
+function mgAdd() { S.mg.tracks.push({ type: "kl", pct: 0, rate: 4.9, yrs: 25, am: "sp" }); S.mg.preset = ""; drawMg(); }
+function mgRes() {
+  const M = S.mg, el = $("#mgr"); if (!el) return;
+  const sum = M.tracks.reduce((a, t) => a + t.pct, 0), S1 = mgSim(M); S.mgLast = S1;
+  const cap = { first: 75, repl: 70, inv: 50 }[M.ptype], ltv = M.value ? M.loan / M.value * 100 : 0, pti = M.income ? S1.first / M.income * 100 : 0, fix = M.tracks.filter(t => MT[t.type][2] === "fix").reduce((a, t) => a + t.pct, 0), term = Math.max(0, ...M.tracks.map(t => t.yrs));
+  const chk = (ok, warn, t) => `<div style="display:flex;gap:8px;padding:7px 0;border-top:1px solid var(--line)"><span style="color:${ok ? "var(--accent)" : warn ? "#D97706" : "var(--bad)"}">${ok ? "✓" : warn ? "!" : "✕"}</span><span>${t}</span></div>`;
+  const need = Math.max(0, M.loan - cap / 100 * M.value);
+  el.innerHTML = `<div class="card"><div class="muted">החזר חודשי ראשון</div><div class="big">${fmt(S1.first)}</div>
+    <div class="row" style="margin-top:12px"><div style="flex:1"><div class="muted">החזר מקסימלי</div><div class="n">${fmt(S1.max)}</div></div><div style="flex:1"><div class="muted">סה״כ ישולם</div><div class="n">${fmt(S1.total)}</div></div></div>
+    <div class="row" style="margin-top:12px"><div style="flex:1"><div class="muted">עלות ריבית והצמדה</div><div class="n">${fmt(S1.cost)}</div></div><div style="flex:1"><div class="muted">משך בפועל</div><div class="n">${(S1.months / 12).toFixed(1)} שנים</div></div></div>
+    ${lines(S1.yearly.map(y => y.cum), S1.yearly.map(y => y.bal))}<div class="muted">קו מלא: סך ששולם עד כה · מקווקו: יתרת החוב. בהצמדה למדד היתרה יכולה לעלות בתחילה.</div>
+    <button class="ghost" onclick="saveMgSc()">שמירת האפשרות להשוואה</button></div>
+    <div class="card"><h2>בדיקת מגבלות</h2>${chk(Math.abs(sum - 100) < 0.5, false, "סכום חלקי המסלולים: " + sum.toFixed(0) + "% (צריך להיות 100%)")}
+    ${chk(ltv <= cap, false, "שיעור מימון " + ltv.toFixed(1) + "%, התקרה לסוג הנכס " + cap + "%" + (need > 0 ? ". כדי לעמוד בה, יידרש הון עצמי נוסף של כ-" + fmt(need) : ""))}
+    ${chk(pti <= 40, pti <= 50, "יחס החזר " + pti.toFixed(1) + "% מההכנסה. התקרה 50%, ובפועל בנקים רבים מעדיפים עד כ-40%")}
+    ${chk(fix >= 33.3, false, "חלק בריבית קבועה " + fix.toFixed(0) + "% (נדרש לפחות שליש). מסלולי 5 שנים נספרים כאן כמשתנים, כדאי לוודא מול הבנק")}
+    ${chk(term <= 30, false, "תקופה מקסימלית " + term + " שנים (התקרה 30)")}
+    <div class="muted" style="margin-top:8px">המגבלות לפי הוראת ניהול בנקאי תקין 329. בנק רשאי להחמיר, והחישוב הוא הערכה ואינו הצעה מחייבת.</div></div>
+    <div class="card"><h2>פירוט לפי מסלול</h2>${M.tracks.map((t, i) => `<div style="display:flex;justify-content:space-between;padding:8px 0;border-top:1px solid var(--line)"><span>${MT[t.type][0]}<div class="muted">${fmt(M.loan * t.pct / 100)} · ${t.rate}% · ${t.yrs} שנים</div></span><span style="text-align:end"><b>${fmt(S1.per[i])}</b><div class="muted">סך ששולם</div></span></div>`).join("")}</div>`;
+}
+function saveMgSc() { const M = S.mg, s = S.mgLast; S.mgSc = [...(S.mgSc || []), { n: (M.preset && MP[M.preset] ? MP[M.preset][0] : "מותאם") + (M.shock ? " (ריבית " + (M.shock > 0 ? "+" : "") + M.shock + ")" : "") + (M.extra ? " + החזר נוסף" : ""), first: s.first, max: s.max, total: s.total, cost: s.cost, yrs: s.months / 12 }].slice(-4); drawMgSc(); toast("נשמר להשוואה"); }
+function drawMgSc() {
+  const el = $("#mgs"); if (!el) return; const L = S.mgSc || []; if (!L.length) { el.innerHTML = ""; return; }
+  const best = L.reduce((a, x) => x.cost < a.cost ? x : a, L[0]);
+  el.innerHTML = `<div class="card"><h2>השוואת אפשרויות</h2>${L.map(x => `<div style="padding:10px 0;border-top:1px solid var(--line)"><div style="display:flex;justify-content:space-between"><b>${esc(x.n)}</b>${x === best ? '<span style="color:var(--accent)">הכי זול ✓</span>' : ""}</div><div class="muted">החזר ראשון ${fmt(x.first)} · מקסימלי ${fmt(x.max)}</div><div class="muted">סה״כ ${fmt(x.total)} · עלות ${fmt(x.cost)} · ${x.yrs.toFixed(1)} שנים</div></div>`).join("")}<button class="ghost" onclick="S.mgSc=[];drawMgSc()">ניקוי</button></div>`;
+}
+
+/* ===== annual report ===== */
+async function reportView(seg) {
+  V(seg + `<div id="rp" class="muted" style="padding:16px 0">טוען…</div>`);
+  const [L, R, ins] = await Promise.all([loadAll(), rawData(), SB.from("insurances").select("premium,frequency")]);
+  S.rp = { L, R, ins: ins.data || [] }; if (!S.ry) S.ry = new Date().getFullYear(); if ($("#rp")) drawReport();
+}
+function rpRows() {
+  const { L, R } = S.rp, y = S.ry, st = (y - 1) + "-12-31", en = y === new Date().getFullYear() ? today() : y + "-12-31";
+  return L.map(x => {
+    const tx = R.t.filter(r => r.investment_id === x.id), vv = R.v.filter(r => r.investment_id === x.id), k = x.fxk || 1, yr = tx.filter(r => r.occurred_on > st && r.occurred_on <= en);
+    const open = invValue(x, tx, vv, st) * k, close = invValue(x, tx, vv, en) * k;
+    const dpo = yr.filter(r => r.kind === "deposit").reduce((a, r) => a + Number(r.amount), 0) * k, wd = yr.filter(r => r.kind !== "deposit").reduce((a, r) => a + Number(r.amount), 0) * k, net = dpo - wd;
+    const profit = close - open - net, base = open + net / 2, ret = base > 0 ? profit / base * 100 : null, fr = (x.fee_pct || 0) / 100;
+    return { x, open, close, dpo, wd, profit, ret, fee: x.fee_pct ? (x.fee_basis === "profit" ? Math.max(0, profit) * fr : (open + close) / 2 * fr) : null };
+  });
+}
+const rpYear = d => { S.ry += d; drawReport(); };
+function drawReport() {
+  const el = $("#rp"); if (!el) return;
+  const y = S.ry, rows = rpRows(), cur = new Date().getFullYear(), sum = (A, f) => A.reduce((a, r) => a + (r[f] || 0), 0);
+  const fin = rows.filter(r => r.x.bucket !== "property"), prop = rows.filter(r => r.x.bucket === "property");
+  const insY = S.rp.ins.reduce((a, x) => a + (x.premium ? (x.frequency === "monthly" ? 12 : 1) * Number(x.premium) : 0), 0);
+  const line = r => `<div style="padding:10px 0;border-top:1px solid var(--line)"><div style="display:flex;justify-content:space-between;gap:8px"><b>${esc(r.x.name)}</b><b style="color:var(${r.profit >= 0 ? "--accent" : "--bad"})">${r.profit >= 0 ? "+" : "−"}${fmt(Math.abs(r.profit))}${r.ret == null ? "" : " · " + r.ret.toFixed(1) + "%"}</b></div>
+    <div class="muted">פתיחה ${fmt(r.open)} · הפקדות ${fmt(r.dpo)}${r.wd ? " · משיכות " + fmt(r.wd) : ""} · סגירה ${fmt(r.close)}${r.fee != null ? " · דמי ניהול משוערים " + fmt(r.fee) : ""}</div></div>`;
+  const sec = (t, A) => A.length ? `<div class="card"><h2>${t}</h2>${A.map(line).join("")}<div style="display:flex;justify-content:space-between;padding:10px 0;border-top:2px solid var(--line)"><b>סה״כ</b><b>${fmt(sum(A, "close"))}</b></div></div>` : "";
+  const tp = sum(fin, "profit"), td = sum(fin, "dpo") - sum(fin, "wd"), tf = fin.reduce((a, r) => a + (r.fee || 0), 0);
+  el.outerHTML = `<div id="rp"><div class="noprint" style="display:flex;gap:8px;align-items:center;margin-bottom:10px"><button class="ghost" style="width:auto;margin:0" onclick="rpYear(-1)">שנה קודמת</button><b style="flex:1;text-align:center;font-size:20px">${y}</b><button class="ghost" style="width:auto;margin:0" onclick="rpYear(1)"${y >= cur ? " disabled" : ""}>שנה הבאה</button></div>
+    <div class="card"><h2>דוח שנתי ${y}</h2><div class="row" style="margin:0"><div style="flex:1"><div class="muted">רווח מהשקעות</div><div class="n" style="color:var(${tp >= 0 ? "--accent" : "--bad"})">${tp >= 0 ? "+" : "−"}${fmt(Math.abs(tp))}</div></div><div style="flex:1"><div class="muted">הפקדות נטו</div><div class="n">${fmt(td)}</div></div></div>
+      <div class="row" style="margin:12px 0 0"><div style="flex:1"><div class="muted">דמי ניהול משוערים</div><div class="n">${fmt(tf)}</div></div><div style="flex:1"><div class="muted">עלות ביטוחים (נוכחית)</div><div class="n">${fmt(insY)}</div></div></div>
+      <div class="muted" style="margin-top:10px">הרווח = שווי סגירה פחות שווי פתיחה פחות הפקדות נטו. בין עדכוני שווי הערכים הם הערכה, ולא נתונים רשמיים. לא כולל נדל״ן.</div></div>
+    ${sec("הון נזיל", fin.filter(r => r.x.bucket === "investments"))}${sec("פנסיה והשתלמות (לא נזיל)", fin.filter(r => r.x.bucket === "savings"))}
+    ${prop.length ? `<div class="card"><h2>נדל״ן</h2>${prop.map(r => `<div style="display:flex;justify-content:space-between;padding:10px 0;border-top:1px solid var(--line)"><b>${esc(r.x.name)}</b><span>תשלומים השנה ${fmt(r.dpo)}</span></div>`).join("")}</div>` : ""}
+    <div class="noprint"><button onclick="window.print()">הדפסה או שמירה כ-PDF</button><button class="ghost" onclick="rpCsv()">ייצוא ל-CSV</button></div></div>`;
+}
+function rpCsv() {
+  const q = v => `"${String(v == null ? "" : v).replace(/"/g, '""')}"`, B = { investments: "הון נזיל", savings: "פנסיה והשתלמות", property: "נדל״ן" };
+  const rows = [["קטגוריה", "השקעה", "פתיחה", "הפקדות", "משיכות", "סגירה", "רווח", "תשואה %", "דמי ניהול משוערים"], ...rpRows().map(r => [B[r.x.bucket] || "", r.x.name, Math.round(r.open), Math.round(r.dpo), Math.round(r.wd), Math.round(r.close), Math.round(r.profit), r.ret == null ? "" : r.ret.toFixed(1), r.fee == null ? "" : Math.round(r.fee)])];
+  const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob(["\ufeff" + rows.map(r => r.map(q).join(",")).join("\n")], { type: "text/csv" })); a.download = "report-" + S.ry + ".csv"; a.click();
+}
+const refreshAll = () => { S.mk = S.fx = S.pf = undefined; render(); };
+
+async function exportBackup() {
+  const T = ["institutions", "asset_types", "investments", "transactions", "valuations", "goals", "goal_investments", "liabilities", "insurances", "allocation_targets", "snapshots", "snapshot_items"], out = { exported: new Date().toISOString(), version: 1 };
+  for (const t of T) { const r = await SB.from(t).select("*"); out[t] = r.error ? { error: r.error.message } : r.data; }
+  const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([JSON.stringify(out)], { type: "application/json" })); a.download = "family-wealth-backup-" + today() + ".json"; a.click();
+  try { localStorage.setItem("lastBackup", today()); } catch (e) {} toast("הגיבוי הורד ✓");
+}
+const bkText = () => { let d = null; try { d = localStorage.getItem("lastBackup"); } catch (e) {} return d ? "גיבוי ידני אחרון במכשיר הזה: " + d : "עדיין לא בוצע גיבוי ידני במכשיר הזה"; };
+function countUp(sel) {
+  const el = document.querySelector(sel); if (!el || S.hide) return; const n = parseInt(el.textContent.replace(/[^\d-]/g, ""), 10); if (!n) return; const t0 = performance.now();
+  const step = t => { const k = Math.min(1, (t - t0) / 700); el.textContent = fmt0(Math.round(n * (1 - Math.pow(1 - k, 3)))); if (k < 1) requestAnimationFrame(step); }; requestAnimationFrame(step);
+}
+
 boot();
 </script>
 </body>
