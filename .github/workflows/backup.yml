@@ -1,0 +1,66 @@
+name: backup
+on:
+  schedule:
+    - cron: "0 5 * * 0,3,5"
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Encrypted backup of the database
+        env:
+          SUPABASE_KEY: ${{ secrets.SUPABASE_KEY }}
+          BACKUP_PASSPHRASE: ${{ secrets.BACKUP_PASSPHRASE }}
+        run: |
+          python3 - <<'PY'
+          import json, os, sys, glob, datetime, subprocess, urllib.request, urllib.error
+          URL = "https://bshlkzsfabfosgatcfii.supabase.co"
+          KEY = os.environ.get("SUPABASE_KEY", "")
+          PASS = os.environ.get("BACKUP_PASSPHRASE", "")
+          if not KEY or not PASS:
+              sys.exit("Missing secrets: SUPABASE_KEY and BACKUP_PASSPHRASE must be set in Settings > Secrets and variables > Actions")
+          TABLES = ["households", "household_members", "institutions", "asset_types", "investments", "transactions", "valuations",
+                    "goals", "goal_investments", "liabilities", "insurances", "allocation_targets", "snapshots", "snapshot_items"]
+          def fetch(t):
+              rows, off = [], 0
+              while True:
+                  H = {"apikey": KEY, "Range-Unit": "items", "Range": str(off) + "-" + str(off + 999)}
+                  if not KEY.startswith("sb_"):
+                      H["Authorization"] = "Bearer " + KEY
+                  req = urllib.request.Request(URL + "/rest/v1/" + t + "?select=*", headers=H)
+                  try:
+                      d = json.loads(urllib.request.urlopen(req, timeout=60).read().decode())
+                  except urllib.error.HTTPError as e:
+                      if e.code in (400, 404):
+                          return None
+                      raise
+                  rows += d
+                  if len(d) < 1000:
+                      return rows
+                  off += 1000
+          data = {}
+          for t in TABLES:
+              r = fetch(t)
+              if r is not None:
+                  data[t] = r
+          if not data.get("investments") and not data.get("households"):
+              sys.exit("Backup aborted: no data returned (check the SUPABASE_KEY secret)")
+          os.makedirs("backups", exist_ok=True)
+          json.dump({"taken": datetime.datetime.utcnow().isoformat() + "Z", "tables": data}, open("backup.json", "w"), ensure_ascii=False)
+          out = "backups/backup-" + datetime.datetime.utcnow().strftime("%Y-%m-%d") + ".enc"
+          subprocess.run(["openssl", "enc", "-aes-256-cbc", "-pbkdf2", "-iter", "200000", "-salt", "-in", "backup.json", "-out", out, "-pass", "env:BACKUP_PASSPHRASE"], check=True)
+          os.remove("backup.json")
+          for f in sorted(glob.glob("backups/*.enc"))[:-20]:
+              os.remove(f)
+          print("saved", out, {k: len(v) for k, v in data.items()})
+          PY
+      - name: Save
+        run: |
+          git config user.name market-bot
+          git config user.email market-bot@users.noreply.github.com
+          git add backups
+          git commit -m "encrypted backup" || exit 0
+          git push
